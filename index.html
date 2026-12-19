@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<title>Test de détection — L'Ascension</title>
+<!--
+  Test technique n°1 du prototype « L'Ascension ».
+  Objectif : vérifier que la caméra du téléphone détecte le corps, compte les répétitions
+  de 3 mouvements (squat, jumping jack, montées de genoux) et juge leur qualité.
+  Tout le traitement se fait dans le navigateur : aucune image ni vidéo n'est envoyée.
+  Les seuils viennent des fiches docs/science/exercices/ (hypothèses à valider par les tests)
+  et sont regroupés dans CONFIG pour être ajustés facilement.
+  v2 : libellés Parfait/Bien/Pas compté, détection de l'orientation (face, trois-quarts, profil),
+       squat de profil, mannequin animé qui montre le mouvement et les corrections.
+-->
+<style>
+  :root { --bg:#0e1116; --panel:rgba(14,17,22,.78); --text:#f2f4f8; --muted:#9aa4b2;
+          --crit:#ffcc33; --ok:#3ddc84; --no:#ff5c5c; --accent:#5b8cff; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+               font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; }
+  #stage video, #stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+  #stage.mirror video, #stage.mirror canvas { transform:scaleX(-1); }
+
+  header { position:fixed; top:0; left:0; right:0; padding:calc(env(safe-area-inset-top) + 8px) 8px 8px;
+           display:flex; flex-direction:column; gap:6px; background:linear-gradient(var(--panel), transparent); }
+  .tabs { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .tabs button { padding:8px 4px; border-radius:10px; border:1px solid #2a3140; background:#171c24;
+                 color:var(--text); font-size:15px; font-weight:600; }
+  .tabs button.active { background:var(--accent); border-color:var(--accent); }
+  #instruction { font-size:14px; color:var(--muted); text-align:center; }
+
+  #count { position:fixed; top:150px; right:16px; font-size:22vmin; font-weight:800; line-height:1;
+           text-shadow:0 4px 18px rgba(0,0,0,.6); }
+  #last { position:fixed; top:150px; left:16px; max-width:55vw; font-size:7vmin; font-weight:800;
+          text-shadow:0 3px 12px rgba(0,0,0,.7); transition:opacity .4s; }
+  #last .stars { display:block; font-size:5vmin; letter-spacing:2px; }
+  #last small { display:block; font-size:4vmin; font-weight:600; color:var(--text); margin-top:6px; }
+  #last.critique { color:var(--crit); } #last.normale { color:var(--ok); } #last.non { color:var(--no); }
+
+  /* Mannequin : montre le mouvement parfait, puis la correction après une erreur */
+  #coach { position:fixed; right:10px; top:calc(150px + 24vmin); width:min(30vw, 150px); padding:6px 6px 8px;
+           border-radius:12px; background:var(--panel); border:1px solid #2a3140; text-align:center; }
+  #coach canvas { width:100%; aspect-ratio:100/150; display:block; }
+  #coach.land { width:min(46vw, 230px); } /* pompes, gainage : cadre horizontal */
+  #coach-caption { font-size:12px; font-weight:700; color:var(--muted); line-height:1.25; min-height:2.5em; }
+  #coach.tip { border-color:var(--crit); }
+  #coach.tip #coach-caption { color:var(--crit); }
+
+  #status { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 70px); transform:translateX(-50%);
+            width:min(92vw, 560px); text-align:center; padding:10px 14px; border-radius:12px;
+            background:var(--panel); font-size:17px; font-weight:600; }
+  #status.alert { background:rgba(255,92,92,.92); color:#fff; }
+  footer { position:fixed; left:0; right:0; bottom:0; padding:8px 10px calc(env(safe-area-inset-bottom) + 8px);
+           display:flex; align-items:center; gap:10px; font-size:13px; color:var(--muted); background:var(--panel); }
+  footer .grow { flex:1; }
+  footer button { padding:8px 10px; border-radius:8px; border:1px solid #2a3140; background:#171c24; color:var(--text); }
+  .c-crit { color:var(--crit); } .c-ok { color:var(--ok); } .c-no { color:var(--no); }
+
+  #debug { position:fixed; left:8px; bottom:120px; padding:8px 10px; border-radius:8px; background:var(--panel);
+           font:12px/1.5 ui-monospace, Consolas, monospace; white-space:pre; display:none; }
+  #debug.on { display:block; }
+
+  #start { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:20px;
+           background:var(--bg); overflow:auto; z-index:10; }
+  #start .card { max-width:520px; width:100%; }
+  #start h1 { font-size:24px; margin:0 0 4px; }
+  #start .sub { color:var(--muted); margin:0 0 18px; }
+  #start ol { padding-left:20px; line-height:1.55; margin:0 0 16px; }
+  #start .legend { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; margin:0 0 16px; font-size:15px; }
+  #start .legend b { white-space:nowrap; }
+  #start .warn { font-size:13px; color:var(--muted); border-left:3px solid var(--crit); padding:6px 10px; margin-bottom:18px; }
+  #start .actions { display:flex; flex-direction:column; gap:10px; }
+  #start .big { padding:16px; border-radius:12px; border:0; font-size:18px; font-weight:700; text-align:center;
+                background:var(--accent); color:#fff; cursor:pointer; }
+  #start .big.secondary { background:#171c24; border:1px solid #2a3140; }
+  #start .big:disabled { opacity:.45; cursor:default; }
+  #model-state { margin-top:14px; font-size:14px; color:var(--muted); text-align:center; }
+  #file { display:none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+
+<header>
+  <div class="tabs" id="tabs">
+    <button data-ex="squat" class="active">Squat</button>
+    <button data-ex="jack">Jumping jack</button>
+    <button data-ex="knees">Genoux</button>
+    <button data-ex="pushup">Pompes</button>
+    <button data-ex="plank">Gainage</button>
+    <button data-ex="lunge">Fentes</button>
+  </div>
+  <div id="instruction"></div>
+</header>
+
+<div id="count">0</div>
+<div id="last"></div>
+<div id="coach"><canvas id="coach-canvas" width="200" height="300"></canvas><div id="coach-caption"></div></div>
+<div id="status">Chargement…</div>
+<div id="debug"></div>
+
+<footer>
+  <span><span class="c-crit">★★★ <b id="n-crit">0</b></span> · <span class="c-ok">★★ <b id="n-ok">0</b></span> · <span class="c-no">✗ <b id="n-no">0</b></span></span>
+  <span class="grow"></span>
+  <span id="fps">— img/s</span>
+  <button id="btn-debug">Mesures</button>
+  <button id="btn-reset">Remettre à 0</button>
+</footer>
+
+<div id="start">
+  <div class="card">
+    <h1>L'Ascension — test de détection</h1>
+    <p class="sub">Vérifions que ton téléphone te voit bien et compte tes mouvements.</p>
+    <ol>
+      <li>Pose le téléphone <b>debout</b>, appuyé contre un objet, écran vers toi.</li>
+      <li>Recule à <b>2–3 mètres</b> : tout ton corps doit être visible, des mains aux pieds.</li>
+      <li>Bonne lumière, <b>pas de fenêtre derrière toi</b>.</li>
+      <li>Mets-toi <b>face au téléphone</b> (le squat et les fentes marchent aussi de profil).</li>
+      <li><b>Pompes et gainage</b> : téléphone posé au sol, à 2–3 m <b>sur le côté</b>, de préférence en paysage.</li>
+      <li>Tiens-toi droit 2 secondes au début : l'appli s'étalonne sur ton corps.</li>
+    </ol>
+    <div class="legend">
+      <b class="c-crit">PARFAIT ★★★</b><span>amplitude complète et contrôlée : le meilleur coup</span>
+      <b class="c-ok">BIEN ★★</b><span>répétition comptée, encore un peu de marge</span>
+      <b class="c-no">PAS COMPTÉ ✗</b><span>trop petit ou trop rapide : le mannequin te montre quoi corriger</span>
+    </div>
+    <p class="warn">Test technique. Échauffe-toi, reste dans une amplitude confortable et arrête-toi en cas de douleur,
+      d'essoufflement inhabituel ou de vertige. Aucune image n'est envoyée : tout est analysé sur ton appareil.</p>
+    <div class="actions">
+      <button class="big" id="btn-camera" disabled>Démarrer la caméra</button>
+      <button class="big secondary" id="btn-video" disabled>Analyser une vidéo enregistrée</button>
+      <input type="file" id="file" accept="video/*">
+    </div>
+    <div id="model-state">Chargement du modèle de détection…</div>
+  </div>
+</div>
+
+<script type="module">
+// ---------------------------------------------------------------------------
+// Réglages, repris des fiches docs/science/exercices/*.md (section 4).
+// Ce sont des hypothèses d'ingénierie : à affiner avec les tests réels.
+// ---------------------------------------------------------------------------
+const CONFIG = {
+  minVisibility: 0.5,        // score minimal pour qu'un repère soit jugé fiable
+  smoothing: 0.5,            // lissage des mesures (1 = aucun lissage)
+  calibrationWindowMs: 5000, // durée sur laquelle on mémorise la position debout
+  minCalibrationMs: 1500,    // temps debout nécessaire avant de compter
+  view: {
+    // o = largeur d'épaules ÷ hauteur du tronc. Mesuré debout de face ≈ 0,5 ; de profil ≈ 0,05.
+    faceMin: 0.38,                     // au-dessus : de face ; entre les deux : trois-quarts
+    profileIn: 0.15, profileOut: 0.22, // entrée / sortie du mode profil (hystérésis)
+  },
+  squat: {
+    // R ≈ 1 debout, ≈ 0 cuisses parallèles au sol.
+    //  - de face / trois-quarts : hauteur hanche→genou rapportée à la même valeur debout
+    //  - de profil : sinus de l'angle de la cuisse avec l'horizontale (côté le plus visible)
+    start: 0.85, end: 0.90,      // début / fin de répétition (hystérésis)
+    ref: 0.20,                   // référence d'amplitude du joueur (0,20 à 0,70 ; jamais plus bas que la parallèle)
+    critMargin: 0.05,            // parfait : R_min ≤ ref + 0,05
+    normalMargin: 0.30, normalMax: 0.75, // bien : R_min ≤ min(ref + 0,30 ; 0,75)
+    minMs: 800, critMinMs: 1200, // trop rapide = pas compté ; parfait = mouvement contrôlé
+    valgusWarn: 0.85,            // (écart genoux ÷ écart chevilles) en bas / debout — évalué de face seulement
+    asymMax: 0.10,               // |hauteur hanche G − D| ÷ largeur d'épaules — évalué de face seulement
+  },
+  jack: {
+    // F = écart chevilles ÷ largeur d'épaules ; A = hauteur poignets au-dessus des épaules ÷ hauteur du tronc
+    // position fermée. Écart volontaire à la fiche (0,9) : avec 0,9, le bref instant « pieds joints »
+    // est manqué à 15-20 img/s (téléphones modestes) ; 1,0 compte toutes les répétitions en simulation.
+    closedF: 1.0, closedA: -0.4,
+    openF: 1.4, openA: 0.2,      // position ouverte
+    critF: 1.7, critA: 0.6,      // ouverture complète
+    minMs: 450, critMinMs: 700,  // durée d'un cycle
+  },
+  knees: {
+    // K = hauteur hanche→genou ÷ hauteur du tronc, rapportée à la même valeur debout :
+    // ≈1 debout, ≈0 cuisse horizontale (le tronc reste droit et ne dépend pas de la rotation du corps)
+    down: 0.75, start: 0.70,     // jambe en bas / début de montée
+    ref: 0.0, critMargin: 0.10,  // parfait : K_min ≤ ref + 0,10
+    normalMax: 0.40,             // bien : K_min ≤ 0,40
+    minPeakGapMs: 200, critPeakGapMs: 300, // écart entre deux genoux au sommet
+  },
+  pushup: {
+    // De profil. Angle du coude (épaule-coude-poignet) ; alignement = écart à 180° de épaule-hanche-cheville
+    // (épaule-hanche-genou sur les genoux), positif = bassin affaissé, négatif = fesses hautes.
+    // Seuils : fiche docs/science/exercices/pompes.md (hypothèses à valider sur banc d'essai)
+    upAngle: 160, startAngle: 150,    // bras tendus (fin de répétition) / début de descente
+    critAngle: 100, normalAngle: 120, // parfait : coude ≤ 100° ; bien : ≤ 120° (aucun bonus en dessous de ~90°)
+    alignWarn: 15, alignWarnKnees: 20, // écart d'alignement (°) qui fait perdre le Parfait (debout / sur les genoux)
+    kneelingKnee: 130,                // genou plus fléchi que ça = pompe sur les genoux (mêmes points)
+    maxIncline: 35, maxInclineKnees: 40, // corps proche de l'horizontale = position de pompe
+    minMs: 800, critMinMs: 1600,      // aucun bonus de vitesse : un Parfait se fait lentement
+  },
+  plank: {
+    // De profil. Tenue découpée en blocs ; qualité du bloc selon le temps passé bien aligné.
+    // Seuils : fiche gainage-planche.md
+    critDev: 15, normalDev: 25, maxDev: 25, // écart d'alignement (°) : parfait / bien / au-delà, chrono en pause
+    critShare: 0.8,                   // 20 % d'images hors critère tolérées dans un bloc
+    maxIncline: 35,                   // corps à moins de 35° de l'horizontale
+    blockMs: 5000, maxHoldMs: 45000,  // bloc de 5 s ; rien n'est récompensé au-delà de 45 s par tenue
+  },
+  lunge: {
+    // Fente sur place (pieds fixes, décalés).
+    //  - de profil : angle du genou avant (hanche-genou-cheville), jambe avant = tibia le plus vertical
+    //  - de face : descente des hanches D = 1 − H/H0 (H = cheville la plus basse → hanche, H0 = maximum récent)
+    // Seuils de face : fiche fentes.md. De profil, l'angle du genou avant (≈ 90° = Parfait) remplace D :
+    // écart assumé, plus direct à mesurer de côté (à valider sur banc d'essai).
+    upKnee: 160, startKnee: 150, critKnee: 100, normalKnee: 125,
+    start: 0.06, end: 0.04, critDrop: 0.30, normalDrop: 0.20, refWindowMs: 3000,
+    torsoWarn: 30,                    // inclinaison du buste (°) qui fait perdre le Parfait (profil)
+    minMs: 1000, critMinMs: 1600,
+  },
+};
+
+// Repères MediaPipe Pose utilisés
+const P = { nose:0, lSh:11, rSh:12, lEl:13, rEl:14, lWr:15, rWr:16,
+            lHip:23, rHip:24, lKn:25, rKn:26, lAn:27, rAn:28, lFt:31, rFt:32 };
+const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],
+               [23,25],[25,27],[24,26],[26,28],[27,31],[28,32]];
+const VIEW_LABEL = { face: 'de face', troisquarts: 'trois-quarts', profil: 'de profil' };
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const shoulderWidth = (lm) => Math.abs(lm[P.lSh].x - lm[P.rSh].x);
+const torsoHeight = (lm) => (lm[P.lHip].y + lm[P.rHip].y) / 2 - (lm[P.lSh].y + lm[P.rSh].y) / 2;
+const vis = (p) => p.visibility ?? 1;
+const tip = (code, text) => ({ code, text });
+
+class Ema { constructor(a) { this.a = a; this.v = null; }
+  next(x) { this.v = this.v === null ? x : this.v + this.a * (x - this.v); return this.v; } }
+
+// Maximum glissant sur une fenêtre de temps : mémorise la position « debout » du joueur
+class WindowMax {
+  constructor(ms) { this.ms = ms; this.buf = []; }
+  push(t, v) { this.buf.push([t, v]); while (this.buf.length && t - this.buf[0][0] > this.ms) this.buf.shift(); }
+  get max() { let m = -Infinity; for (const [, v] of this.buf) if (v > m) m = v; return m; }
+  span(t) { return this.buf.length ? t - this.buf[0][0] : 0; }
+}
+
+// Orientation du joueur par rapport à la caméra : 'face' | 'troisquarts' | 'profil'
+class ViewDetector {
+  constructor() { this.ema = new Ema(0.3); this.view = 'face'; this.o = 0; }
+  update(lm) {
+    // longueur du tronc (et non sa hauteur) : fonctionne aussi allongé (pompes, gainage)
+    const torso = Math.hypot((lm[P.lHip].x + lm[P.rHip].x - lm[P.lSh].x - lm[P.rSh].x) / 2, torsoHeight(lm));
+    if (torso < 0.02) return this.view;
+    const o = this.o = this.ema.next(shoulderWidth(lm) / torso), c = CONFIG.view;
+    if (this.view === 'profil') { if (o > c.profileOut) this.view = o >= c.faceMin ? 'face' : 'troisquarts'; }
+    else this.view = o < c.profileIn ? 'profil' : o >= c.faceMin ? 'face' : 'troisquarts';
+    return this.view;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Compteurs : logique pure (repères -> événements), indépendante de l'affichage.
+// Les repères reçus ont x et y dans la même unité (voir handle()).
+// required(view, lm) : repères indispensables, ou null si l'exercice ne se juge pas sous cet angle.
+// update(lm, t, view) renvoie null (mesure impossible) ou { calibrating, events: [{quality, tips, value}] }
+// quality : 'critique' (affiché PARFAIT) | 'normale' (BIEN) | 'non' (PAS COMPTÉ)
+// ---------------------------------------------------------------------------
+class SquatCounter {
+  constructor() {
+    this.hint = 'Recule un peu : je dois te voir des épaules aux pieds';
+    this.viewHint = '';
+    this.instruction = 'Pieds largeur d\'épaules, descends comme pour t\'asseoir, à ton amplitude confortable';
+    this.mode = null; this.metrics = {};
+  }
+  sideOf(lm) { // côté le mieux vu de profil
+    const s = (i) => vis(lm[i]);
+    return s(P.lHip) + s(P.lKn) + s(P.lAn) >= s(P.rHip) + s(P.rKn) + s(P.rAn)
+      ? [P.lHip, P.lKn, P.lAn] : [P.rHip, P.rKn, P.rAn];
+  }
+  required(view, lm) {
+    return view === 'profil' ? this.sideOf(lm) : [P.lSh, P.rSh, P.lHip, P.rHip, P.lKn, P.rKn, P.lAn, P.rAn];
+  }
+  reset(mode) {
+    this.mode = mode; this.ref = new WindowMax(CONFIG.calibrationWindowMs); this.ema = new Ema(CONFIG.smoothing);
+    this.vStand = null; this.phase = 'up';
+  }
+  update(lm, t, view = 'face') {
+    const c = CONFIG.squat, mode = view === 'profil' ? 'side' : 'front';
+    if (mode !== this.mode) this.reset(mode); // changement d'angle : on ré-étalonne
+    let raw, V = null, asym = 0;
+    if (mode === 'side') {
+      const [hip, knee] = this.sideOf(lm), dx = lm[knee].x - lm[hip].x, dy = lm[knee].y - lm[hip].y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.02) return null;
+      raw = dy / len; // sinus de l'angle cuisse / horizontale
+    } else {
+      const LE = shoulderWidth(lm);
+      if (LE < 0.02) return null;
+      raw = ((lm[P.lKn].y + lm[P.rKn].y) / 2 - (lm[P.lHip].y + lm[P.rHip].y) / 2) / LE;
+      if (view === 'face') { // genoux et hanches ne se jugent bien que de face
+        const ankleSpread = Math.abs(lm[P.lAn].x - lm[P.rAn].x), kneeSpread = Math.abs(lm[P.lKn].x - lm[P.rKn].x);
+        if (ankleSpread >= 0.5 * LE) V = kneeSpread / ankleSpread; // non évalué si pieds trop serrés
+        asym = Math.abs(lm[P.lHip].y - lm[P.rHip].y) / LE;
+      }
+    }
+    const v = this.ema.next(raw);
+    if (this.phase === 'up') { // on n'étalonne que debout
+      this.ref.push(t, v);
+      if (V !== null) this.vStand = this.vStand === null ? V : this.vStand + 0.1 * (V - this.vStand);
+    }
+    const v0 = this.ref.max;
+    const calibrated = this.ref.span(t) >= CONFIG.minCalibrationMs && v0 > 0.1;
+    const R = calibrated ? v / v0 : 1;
+    this.metrics = { R: R.toFixed(2), 'R min': this.phase === 'down' ? this.Rmin.toFixed(2) : '—',
+                     'genoux/chevilles': V === null ? '—' : V.toFixed(2), 'asymétrie hanches': asym.toFixed(2) };
+    if (!calibrated) return { calibrating: true, events: [] };
+    const events = [];
+    if (this.phase === 'up' && R < c.start) {
+      this.phase = 'down'; this.Rmin = R; this.t0 = t; this.vRatioMin = Infinity; this.asymMax = 0;
+    } else if (this.phase === 'down') {
+      this.Rmin = Math.min(this.Rmin, R);
+      if (R < 0.6) { // qualité évaluée dans la partie basse du mouvement
+        if (V !== null && this.vStand) this.vRatioMin = Math.min(this.vRatioMin, V / this.vStand);
+        this.asymMax = Math.max(this.asymMax, asym);
+      }
+      if (R >= c.end) {
+        this.phase = 'up';
+        const dur = t - this.t0, tips = [];
+        const critLimit = c.ref + c.critMargin, normLimit = Math.min(c.ref + c.normalMargin, c.normalMax);
+        let quality = this.Rmin <= critLimit ? 'critique' : this.Rmin <= normLimit ? 'normale' : 'non';
+        if (quality !== 'critique' && dur >= c.minMs) tips.push(tip('deeper', quality === 'non'
+          ? 'Descends un peu plus, sans forcer' : 'Cuisses parallèles au sol pour un Parfait'));
+        if (dur < c.minMs) { quality = 'non'; tips.unshift(tip('slower', 'Trop rapide : contrôle la descente')); }
+        else {
+          // Une alerte de qualité fait perdre le Parfait, jamais la répétition
+          if (this.vRatioMin < c.valgusWarn) { if (quality === 'critique') quality = 'normale'; tips.unshift(tip('knees-out', 'Pousse les genoux vers l\'extérieur')); }
+          if (this.asymMax > c.asymMax) { if (quality === 'critique') quality = 'normale'; tips.unshift(tip('hips-level', 'Garde les hanches à la même hauteur')); }
+          if (quality === 'critique' && dur < c.critMinMs) { quality = 'normale'; tips.unshift(tip('slower', 'Plus lentement pour un Parfait')); }
+        }
+        events.push({ quality, tips, value: this.Rmin });
+      }
+    }
+    return { calibrating: false, events };
+  }
+}
+
+class JackCounter {
+  constructor() {
+    this.hint = 'Recule un peu : je dois voir tes mains au-dessus de ta tête et tes pieds';
+    this.viewHint = 'Tourne-toi face au téléphone : les jumping jacks se jugent de face';
+    this.instruction = 'Écarte les jambes et monte les bras au-dessus de la tête (avec ou sans saut)';
+    this.emaF = new Ema(CONFIG.smoothing); this.emaA = new Ema(CONFIG.smoothing);
+    this.phase = 'closed'; this.lastClose = null; this.metrics = {};
+  }
+  required(view) {
+    return view === 'profil' ? null : [P.lSh, P.rSh, P.lWr, P.rWr, P.lHip, P.rHip, P.lAn, P.rAn];
+  }
+  update(lm, t) {
+    const c = CONFIG.jack, LE = shoulderWidth(lm), torso = torsoHeight(lm);
+    if (LE < 0.02 || torso < 0.02) return null;
+    const shY = (lm[P.lSh].y + lm[P.rSh].y) / 2;
+    const F = this.emaF.next(Math.abs(lm[P.lAn].x - lm[P.rAn].x) / LE);
+    const A = this.emaA.next(((shY - lm[P.lWr].y) + (shY - lm[P.rWr].y)) / 2 / torso);
+    this.metrics = { 'F (jambes)': F.toFixed(2), 'A (bras)': A.toFixed(2), phase: this.phase };
+    const events = [];
+    if (this.phase === 'closed' && F >= c.openF) {
+      this.phase = 'open'; this.maxF = F; this.maxA = A;
+    } else if (this.phase === 'open') {
+      this.maxF = Math.max(this.maxF, F); this.maxA = Math.max(this.maxA, A);
+      if (F <= c.closedF && A <= c.closedA) {
+        this.phase = 'closed';
+        const cycle = this.lastClose !== null && t - this.lastClose < 3000 ? t - this.lastClose : null;
+        this.lastClose = t;
+        const tips = [];
+        let quality = this.maxA >= c.critA && this.maxF >= c.critF ? 'critique' : this.maxA >= c.openA ? 'normale' : 'non';
+        if (quality === 'non') tips.push(tip('arms-up', 'Monte les bras au-dessus des épaules'));
+        else if (quality === 'normale') tips.push(this.maxA < c.critA
+          ? tip('arms-head', 'Bras au-dessus de la tête pour un Parfait')
+          : tip('legs-wide', 'Écarte un peu plus les jambes pour un Parfait'));
+        if (cycle !== null && cycle < c.minMs) { quality = 'non'; tips.unshift(tip('slower', 'Trop rapide')); }
+        else if (quality === 'critique' && cycle !== null && cycle < c.critMinMs) { quality = 'normale'; tips.unshift(tip('slower', 'Un peu moins vite pour un Parfait')); }
+        events.push({ quality, tips, value: this.maxF });
+      }
+    }
+    return { calibrating: false, events };
+  }
+}
+
+class KneeCounter {
+  constructor() {
+    this.hint = 'Recule un peu : je dois voir tes épaules, tes hanches et tes genoux';
+    this.viewHint = 'Tourne-toi face au téléphone : je dois voir tes deux genoux';
+    this.instruction = 'Monte les genoux en alternance vers la hauteur des hanches (en courant ou en marchant)';
+    this.legs = [0, 1].map(i => ({
+      hip: [P.lHip, P.rHip][i], knee: [P.lKn, P.rKn][i], ref: new WindowMax(CONFIG.calibrationWindowMs),
+      ema: new Ema(CONFIG.smoothing), phase: 'down', K: 1 }));
+    this.lastPeak = null; this.metrics = {};
+  }
+  required(view) { return view === 'profil' ? null : [P.lSh, P.rSh, P.lHip, P.rHip, P.lKn, P.rKn]; }
+  update(lm, t) {
+    const c = CONFIG.knees, torso = torsoHeight(lm);
+    if (torso < 0.02) return null;
+    let calibrating = false;
+    for (const leg of this.legs) {
+      const v = leg.ema.next((lm[leg.knee].y - lm[leg.hip].y) / torso);
+      if (leg.phase === 'down') leg.ref.push(t, v);
+      const v0 = leg.ref.max;
+      if (leg.ref.span(t) < CONFIG.minCalibrationMs || v0 < 0.1) { calibrating = true; continue; }
+      leg.K = v / v0;
+    }
+    this.metrics = { 'K gauche*': this.legs[0].K.toFixed(2), 'K droite*': this.legs[1].K.toFixed(2) };
+    if (calibrating) return { calibrating: true, events: [] };
+    const events = [];
+    const bothUp = this.legs.every(l => l.K < c.start); // deux genoux en l'air = saut, pas une montée
+    for (const leg of this.legs) {
+      if (leg.phase === 'down' && leg.K < c.start) {
+        leg.phase = 'up'; leg.Kmin = leg.K; leg.tPeak = t; leg.jump = false;
+      } else if (leg.phase === 'up') {
+        if (leg.K < leg.Kmin) { leg.Kmin = leg.K; leg.tPeak = t; }
+        if (bothUp) leg.jump = true;
+        if (leg.K >= c.down) {
+          leg.phase = 'down';
+          const gap = this.lastPeak !== null ? leg.tPeak - this.lastPeak : null;
+          this.lastPeak = leg.tPeak;
+          const tips = [];
+          let quality = leg.Kmin <= c.ref + c.critMargin ? 'critique' : leg.Kmin <= c.normalMax ? 'normale' : 'non';
+          if (quality !== 'critique') tips.push(tip('knee-higher', quality === 'non'
+            ? 'Monte le genou un peu plus haut' : 'Genou à hauteur de hanche pour un Parfait'));
+          if (leg.jump) { quality = 'non'; tips.unshift(tip('one-knee', 'Un genou à la fois')); }
+          else if (gap !== null && gap < c.minPeakGapMs) { quality = 'non'; tips.unshift(tip('slower', 'Trop rapide')); }
+          else if (quality === 'critique' && gap !== null && gap < c.critPeakGapMs) { quality = 'normale'; tips.unshift(tip('slower', 'Un peu moins vite pour un Parfait')); }
+          events.push({ quality, tips, value: leg.Kmin });
+        }
+      }
+    }
+    return { calibrating: false, events };
+  }
+}
+
+// --- Outils pour les exercices au sol et de profil -------------------------
+// Angle (°) au point b entre les segments b→a et b→c
+const angleAt = (a, b, c) => {
+  const v1 = [a.x - b.x, a.y - b.y], v2 = [c.x - b.x, c.y - b.y];
+  const cos = (v1[0] * v2[0] + v1[1] * v2[1]) / ((Math.hypot(...v1) * Math.hypot(...v2)) || 1);
+  return Math.acos(clamp(cos, -1, 1)) * 180 / Math.PI;
+};
+// Jeu d'indices (gauche ou droite) le mieux vu par la caméra
+const bestSide = (lm, left, right) =>
+  left.reduce((s, i) => s + vis(lm[i]), 0) >= right.reduce((s, i) => s + vis(lm[i]), 0) ? left : right;
+// Écart signé (°) du point b à la droite a→c : > 0 = b plus bas que la droite (bassin affaissé), < 0 = plus haut
+function alignDev(a, b, c) {
+  const dev = 180 - angleAt(a, b, c), u = (b.x - a.x) / ((c.x - a.x) || 1e-6);
+  return b.y > a.y + u * (c.y - a.y) ? dev : -dev;
+}
+const inclineDeg = (a, b) => Math.atan2(Math.abs(b.y - a.y), Math.abs(b.x - a.x)) * 180 / Math.PI; // vs horizontale
+const SIDE_L = [P.lSh, P.lEl, P.lWr, P.lHip, P.lKn, P.lAn], SIDE_R = [P.rSh, P.rEl, P.rWr, P.rHip, P.rKn, P.rAn];
+const FLOOR_VIEW_HINT = 'Mets-toi de profil : téléphone posé au sol à 2–3 m sur le côté, en paysage';
+
+class PushupCounter {
+  constructor() {
+    this.hint = 'Je dois voir ton épaule, ton coude, ton poignet, ta hanche et ta jambe du côté du téléphone';
+    this.viewHint = FLOOR_VIEW_HINT;
+    this.instruction = 'Corps gainé, descends jusqu\'aux coudes à 90°, remonte bras tendus (sur les genoux si besoin)';
+    this.ema = new Ema(CONFIG.smoothing); this.phase = 'wait'; this.metrics = {};
+  }
+  required(view, lm) { return view === 'profil' ? bestSide(lm, SIDE_L, SIDE_R) : null; }
+  update(lm, t) {
+    const c = CONFIG.pushup, [S, E, W, H, K, A] = bestSide(lm, SIDE_L, SIDE_R).map(i => lm[i]);
+    const kneeling = angleAt(H, K, A) < c.kneelingKnee, F = kneeling ? K : A;
+    const elbow = this.ema.next(angleAt(S, E, W)), dev = alignDev(S, H, F), incline = inclineDeg(S, F);
+    this.metrics = { coude: elbow.toFixed(0) + '°', alignement: dev.toFixed(0) + '°',
+                     inclinaison: incline.toFixed(0) + '°', 'sur les genoux': kneeling ? 'oui' : 'non' };
+    if (this.phase !== 'down') this.kneeling = kneeling; // variante figée pendant la descente
+    if (incline > (kneeling ? c.maxInclineKnees : c.maxIncline)) { this.phase = 'wait'; return { calibrating: false, events: [], message: 'Mets-toi en position de pompe, bras tendus' }; }
+    if (this.phase === 'wait') {
+      if (elbow <= c.upAngle) return { calibrating: false, events: [], message: 'Tends les bras pour commencer' };
+      this.phase = 'up';
+    }
+    const events = [];
+    if (this.phase === 'up' && elbow < c.startAngle) {
+      this.phase = 'down'; this.minElbow = elbow; this.maxDev = dev; this.minDev = dev; this.t0 = t;
+    } else if (this.phase === 'down') {
+      this.minElbow = Math.min(this.minElbow, elbow);
+      this.maxDev = Math.max(this.maxDev, dev); this.minDev = Math.min(this.minDev, dev);
+      if (elbow > c.upAngle) {
+        this.phase = 'up';
+        const dur = t - this.t0, tips = [];
+        let quality = this.minElbow <= c.critAngle ? 'critique' : this.minElbow <= c.normalAngle ? 'normale' : 'non';
+        if (quality !== 'critique' && dur >= c.minMs) tips.push(tip('push-deeper', quality === 'non'
+          ? 'Descends plus bas, vers les coudes à 90°' : 'Coudes à 90° pour un Parfait'));
+        if (dur < c.minMs) { quality = 'non'; tips.unshift(tip('slower', 'Trop rapide : contrôle la descente')); }
+        else {
+          // Une alerte de qualité fait perdre le Parfait, jamais la répétition
+          const aw = this.kneeling ? c.alignWarnKnees : c.alignWarn;
+          if (this.maxDev > aw) { if (quality === 'critique') quality = 'normale'; tips.unshift(tip('hips-sag', 'Bassin trop bas : serre abdos et fessiers')); }
+          else if (-this.minDev > aw) { if (quality === 'critique') quality = 'normale'; tips.unshift(tip('hips-pike', 'Fesses trop hautes : aligne épaules, bassin et pieds')); }
+          if (quality === 'critique' && dur < c.critMinMs) { quality = 'normale'; tips.unshift(tip('slower', 'Plus lentement pour un Parfait')); }
+        }
+        events.push({ quality, tips, value: this.minElbow });
+      }
+    }
+    return { calibrating: false, events };
+  }
+}
+
+class PlankCounter {
+  constructor() {
+    this.hint = 'Je dois voir ton épaule, ton coude, ta hanche et ta jambe du côté du téléphone';
+    this.viewHint = FLOOR_VIEW_HINT;
+    this.instruction = 'Sur les avant-bras, coudes sous les épaules, corps aligné de la tête aux pieds, respire';
+    this.ema = new Ema(0.3); this.holdMs = 0; this.lastT = null; this.metrics = {};
+    this.resetBlock();
+  }
+  resetBlock() { this.blockMs = this.blockCrit = this.blockGood = this.sag = this.pike = 0; }
+  required(view, lm) { return view === 'profil' ? bestSide(lm, SIDE_L, SIDE_R).filter(i => i !== P.lWr && i !== P.rWr) : null; }
+  display() { return Math.floor(this.holdMs / 1000) + ' s'; } // le grand compteur affiche le temps tenu
+  update(lm, t) {
+    const c = CONFIG.plank, [S, E, , H, K, A] = bestSide(lm, SIDE_L, SIDE_R).map(i => lm[i]);
+    const dt = this.lastT === null ? 0 : Math.min(t - this.lastT, 200); this.lastT = t;
+    const kneeling = angleAt(H, K, A) < CONFIG.pushup.kneelingKnee, F = kneeling ? K : A;
+    const dev = this.ema.next(alignDev(S, H, F)), incline = inclineDeg(S, F);
+    this.metrics = { alignement: dev.toFixed(0) + '°', inclinaison: incline.toFixed(0) + '°',
+                     'sur les genoux': kneeling ? 'oui' : 'non', tenu: this.display() };
+    const pause = (message) => ({ calibrating: false, events: [], message });
+    if (this.holdMs >= c.maxHoldMs) return pause('Bravo, c\'est assez pour cette série : repose-toi !');
+    if (incline > c.maxIncline || E.y < S.y) return pause('Mets-toi en planche : avant-bras au sol, corps aligné');
+    if (Math.abs(dev) > c.maxDev) return pause(dev > 0 ? 'Bassin trop bas : chrono en pause' : 'Fesses trop hautes : chrono en pause');
+    this.holdMs += dt; this.blockMs += dt;
+    if (Math.abs(dev) <= c.critDev) this.blockCrit += dt;
+    if (Math.abs(dev) <= c.normalDev) this.blockGood += dt;
+    if (dev > c.critDev) this.sag += dt; else if (dev < -c.critDev) this.pike += dt;
+    const events = [];
+    if (this.blockMs >= c.blockMs) {
+      const quality = this.blockCrit / this.blockMs >= c.critShare ? 'critique'
+        : this.blockGood / this.blockMs >= c.critShare ? 'normale' : 'non';
+      const tips = quality === 'critique' ? [] : [this.sag >= this.pike
+        ? tip('hips-sag', 'Remonte un peu le bassin : corps bien droit')
+        : tip('hips-pike', 'Descends un peu les fesses : corps bien droit')];
+      events.push({ quality, tips, value: this.blockCrit / this.blockMs });
+      this.resetBlock();
+    }
+    return { calibrating: false, events, message: `Tiens bon… ${this.display()} — respire normalement` };
+  }
+}
+
+class LungeCounter {
+  constructor() {
+    this.hint = 'Recule un peu : je dois voir tes hanches, tes genoux et tes pieds';
+    this.viewHint = '';
+    this.instruction = 'Un pied devant, un pied derrière : descends le genou arrière vers le sol, buste droit';
+    this.mode = null; this.metrics = {};
+  }
+  required(view, lm) {
+    return view === 'profil' ? bestSide(lm, [P.lHip, P.lKn, P.lAn], [P.rHip, P.rKn, P.rAn])
+      : [P.lHip, P.rHip, P.lKn, P.rKn, P.lAn, P.rAn];
+  }
+  reset(mode) {
+    this.mode = mode; this.phase = 'up';
+    this.ema = new Ema(CONFIG.smoothing); this.ref = new WindowMax(CONFIG.lunge.refWindowMs);
+  }
+  update(lm, t, view = 'face') {
+    const c = CONFIG.lunge, mode = view === 'profil' ? 'side' : 'front';
+    if (mode !== this.mode) this.reset(mode);
+    let value, start, end, isCrit, isNormal, better, lean = 0;
+    if (mode === 'side') {
+      // jambe avant = celle dont le tibia est le plus vertical ; on mesure l'angle de son genou
+      const legs = [[P.lHip, P.lKn, P.lAn], [P.rHip, P.rKn, P.rAn]].map(ix => ix.map(i => lm[i]));
+      const tilt = ([, k, a]) => Math.abs(a.x - k.x) / (Math.hypot(a.x - k.x, a.y - k.y) || 1);
+      const front = tilt(legs[0]) <= tilt(legs[1]) ? 0 : 1, hip = legs[front][0];
+      const knee = this.ema.next(angleAt(...legs[front]));
+      const sx = (lm[P.lSh].x + lm[P.rSh].x) / 2, sy = (lm[P.lSh].y + lm[P.rSh].y) / 2;
+      lean = Math.atan2(Math.abs(sx - hip.x), Math.abs(hip.y - sy)) * 180 / Math.PI;
+      this.metrics = { 'genou avant': knee.toFixed(0) + '°', 'jambe avant': front === 0 ? 'gauche' : 'droite', buste: lean.toFixed(0) + '°' };
+      value = knee; start = knee < c.startKnee; end = knee > c.upKnee;
+      isCrit = (v) => v <= c.critKnee; isNormal = (v) => v <= c.normalKnee; better = Math.min;
+    } else {
+      const hipY = (lm[P.lHip].y + lm[P.rHip].y) / 2;
+      const h = this.ema.next(Math.max(lm[P.lAn].y, lm[P.rAn].y) - hipY);
+      this.ref.push(t, h);
+      const D = 1 - h / this.ref.max;
+      this.metrics = { 'descente hanches': D.toFixed(2) };
+      if (this.ref.span(t) < CONFIG.minCalibrationMs) return { calibrating: true, events: [] };
+      value = D; start = D > c.start; end = D < c.end;
+      isCrit = (v) => v >= c.critDrop; isNormal = (v) => v >= c.normalDrop; better = Math.max;
+    }
+    const events = [];
+    if (this.phase === 'up' && start) {
+      this.phase = 'down'; this.best = value; this.maxLean = lean; this.t0 = t;
+    } else if (this.phase === 'down') {
+      this.best = better(this.best, value); this.maxLean = Math.max(this.maxLean, lean);
+      if (end) {
+        this.phase = 'up';
+        const dur = t - this.t0, tips = [];
+        let quality = isCrit(this.best) ? 'critique' : isNormal(this.best) ? 'normale' : 'non';
+        if (quality !== 'critique' && dur >= c.minMs) tips.push(tip('lunge-deeper', quality === 'non'
+          ? 'Descends un peu plus, sans forcer' : 'Genou arrière près du sol pour un Parfait'));
+        if (dur < c.minMs) { quality = 'non'; tips.unshift(tip('slower', 'Trop rapide : contrôle la descente')); }
+        else {
+          if (this.maxLean > c.torsoWarn) { if (quality === 'critique') quality = 'normale'; tips.unshift(tip('torso-up', 'Garde le buste droit')); }
+          if (quality === 'critique' && dur < c.critMinMs) { quality = 'normale'; tips.unshift(tip('slower', 'Plus lentement pour un Parfait')); }
+        }
+        events.push({ quality, tips, value: this.best });
+      }
+    }
+    return { calibrating: false, events };
+  }
+}
+
+const COUNTERS = { squat: SquatCounter, jack: JackCounter, knees: KneeCounter,
+                   pushup: PushupCounter, plank: PlankCounter, lunge: LungeCounter };
+
+// ---------------------------------------------------------------------------
+// Mannequin animé : boîte de 100 × 150, sol à y = 140.
+// Squelette à longueurs de membres FIXES : chaque image clé donne des ANGLES en degrés
+// (0 = membre vers le bas ; 90 = vers l'avant de profil, vers l'extérieur de face).
+// On interpole les angles (et non les positions) : les membres gardent leur longueur.
+// Suffixe « F » (ex. ThF) : raccourcissement apparent d'un segment qui pointe vers la caméra.
+// Une valeur sans côté (« Th ») vaut pour les deux jambes ; « lTh » / « rTh » la remplace pour un côté.
+// De profil, le côté gauche est le côté proche (clair) et le droit le côté éloigné (grisé).
+// ---------------------------------------------------------------------------
+const BONE = { torso: 38, neck: 14, headR: 8, shW: 12, hipW: 6, uArm: 18, fArm: 17, thigh: 30, shin: 30, foot: 9 };
+const GROUND = 140, FOOT_H = 3;
+const SIDES = ['l', 'r'], LIMBS = ['UA', 'FA', 'Th', 'Sh']; // bras, avant-bras, cuisse, tibia
+
+const ANIMS = {
+  // Squat de profil : pause en haut, descente contrôlée, pause en bas, remontée. Pieds fixes au sol.
+  'squat-side': { view: 'side', root: 'ankle', anchorX: 46, period: 3200, keys: [
+    { t: 0,    torso: 0,  UA: 8,  FA: 8,  Th: 0,  Sh: 0 },
+    { t: 0.1,  torso: 0,  UA: 8,  FA: 8,  Th: 0,  Sh: 0 },
+    { t: 0.45, torso: 38, UA: 85, FA: 88, Th: 90, Sh: -28 },
+    { t: 0.55, torso: 38, UA: 85, FA: 88, Th: 90, Sh: -28 },
+    { t: 1,    torso: 0,  UA: 8,  FA: 8,  Th: 0,  Sh: 0 } ] },
+  // Squat de face : genoux qui s'ouvrent dans l'axe des pieds, cuisses qui « avancent » vers la caméra
+  'squat-front': { view: 'front', root: 'hip', anchorX: 50, period: 3200, keys: [
+    { t: 0,    UA: -10, FA: -95, FAF: 0.5, Th: 4,  Sh: 4 },
+    { t: 0.1,  UA: -10, FA: -95, FAF: 0.5, Th: 4,  Sh: 4 },
+    { t: 0.45, UA: -10, FA: -95, FAF: 0.5, Th: 22, ThF: 0.45, Sh: 6, ShF: 0.92, torsoF: 0.8 },
+    { t: 0.55, UA: -10, FA: -95, FAF: 0.5, Th: 22, ThF: 0.45, Sh: 6, ShF: 0.92, torsoF: 0.8 },
+    { t: 1,    UA: -10, FA: -95, FAF: 0.5, Th: 4,  Sh: 4 } ] },
+  // Jumping jack : flexion, saut avec les bras qui passent par l'horizontale, réception genoux fléchis
+  jack: { view: 'front', root: 'hip', anchorX: 50, period: 1700, keys: [
+    { t: 0,    UA: 6,   FA: 4,   Th: 2,  Sh: 2 },
+    { t: 0.12, UA: 8,   FA: 6,   Th: 8,  Sh: -2, ThF: 0.88, ShF: 0.92 },
+    { t: 0.3,  UA: 90,  FA: 95,  Th: 12, Sh: 10, jump: 7 },
+    { t: 0.48, UA: 160, FA: 195, Th: 20, Sh: 10, ThF: 0.88, ShF: 0.92 },
+    { t: 0.58, UA: 160, FA: 195, Th: 16, Sh: 16 },
+    { t: 0.76, UA: 90,  FA: 95,  Th: 12, Sh: 10, jump: 7 },
+    { t: 0.92, UA: 8,   FA: 6,   Th: 8,  Sh: -2, ThF: 0.88, ShF: 0.92 },
+    { t: 1,    UA: 6,   FA: 4,   Th: 2,  Sh: 2 } ] },
+  // Montées de genoux de profil : jambe proche (claire) puis jambe éloignée (grisée), bras opposés
+  'knees-side': { view: 'side', root: 'hip', anchorX: 48, period: 1400, keys: [
+    { t: 0,    torso: 3, UA: 0, FA: 90, Th: 0, Sh: 0 },
+    { t: 0.25, torso: 3, lTh: 90, lSh: 8, lFoot: 55, rTh: 0, rSh: 0, lUA: -35, lFA: 50, rUA: 40, rFA: 125, jump: 2 },
+    { t: 0.5,  torso: 3, UA: 0, FA: 90, Th: 0, Sh: 0 },
+    { t: 0.75, torso: 3, rTh: 90, rSh: 8, rFoot: 55, lTh: 0, lSh: 0, rUA: -35, rFA: 50, lUA: 40, lFA: 125, jump: 2 },
+    { t: 1,    torso: 3, UA: 0, FA: 90, Th: 0, Sh: 0 } ] },
+  // Pompe de profil : pivot sur les pointes de pied, mains fixes au sol sous les épaules, coudes vers l'arrière
+  'pushup-side': { view: 'side', root: 'ankle', anchorX: 6, scale: 0.75, period: 3000, landscape: true,
+    hands: { dx: 0, pick: 'back' }, keys: [
+    { t: 0,    torso: 74.2, Th: -74.2, Sh: -74.2, Foot: 20, jump: 5 },
+    { t: 0.1,  torso: 74.2, Th: -74.2, Sh: -74.2, Foot: 20, jump: 5 },
+    { t: 0.45, torso: 81.5, Th: -81.5, Sh: -81.5, Foot: 20, jump: 5 },
+    { t: 0.55, torso: 81.5, Th: -81.5, Sh: -81.5, Foot: 20, jump: 5 },
+    { t: 1,    torso: 74.2, Th: -74.2, Sh: -74.2, Foot: 20, jump: 5 } ] },
+  // Planche sur les avant-bras : coudes sous les épaules, tenue immobile avec une légère respiration
+  'plank-side': { view: 'side', root: 'ankle', anchorX: 8, scale: 0.75, period: 3000, landscape: true,
+    hands: { dx: 'forearm', pick: 'down' }, keys: [
+    { t: 0,   torso: 83.4, Th: -83.4, Sh: -83.4, Foot: 20, jump: 5 },
+    { t: 0.5, torso: 82.6, Th: -82.6, Sh: -82.6, Foot: 20, jump: 5 },
+    { t: 1,   torso: 83.4, Th: -83.4, Sh: -83.4, Foot: 20, jump: 5 } ] },
+  // Fente sur place de profil : pieds fixes (avant = côté proche, arrière = côté éloigné sur la pointe), hanches qui descendent
+  'lunge-side': { view: 'side', scale: 0.8, period: 3200, feet: { l: [66, 137], r: [18, 133.5] }, keys: [
+    { t: 0,    hipX: 42, hipY: 96, torso: 5, UA: -25, FA: 22, rFoot: 30 },
+    { t: 0.1,  hipX: 42, hipY: 96, torso: 5, UA: -25, FA: 22, rFoot: 30 },
+    { t: 0.45, hipX: 43, hipY: 113, torso: 5, UA: -25, FA: 22, rFoot: 30 },
+    { t: 0.55, hipX: 43, hipY: 113, torso: 5, UA: -25, FA: 22, rFoot: 30 },
+    { t: 1,    hipX: 42, hipY: 96, torso: 5, UA: -25, FA: 22, rFoot: 30 } ] },
+};
+
+const keyValue = (k, side, name, def) => k[side + name] ?? k[name] ?? def;
+
+// Pose (angles) à l'instant ph ∈ [0, 1) du cycle, avec transitions adoucies entre images clés
+function interpPose(anim, ph) {
+  const ks = anim.keys; let i = 0;
+  while (i < ks.length - 2 && ph >= ks[i + 1].t) i++;
+  const a = ks[i], b = ks[i + 1], u = clamp((ph - a.t) / ((b.t - a.t) || 1), 0, 1), w = u * u * (3 - 2 * u);
+  const mix = (get) => get(a) + (get(b) - get(a)) * w;
+  const pose = { torso: mix(k => k.torso ?? 0), torsoF: mix(k => k.torsoF ?? 1), jump: mix(k => k.jump ?? 0),
+                 hipX: mix(k => k.hipX ?? 50), hipY: mix(k => k.hipY ?? 77) };
+  for (const s of SIDES) {
+    for (const n of LIMBS) {
+      pose[s + n] = mix(k => keyValue(k, s, n, 0));
+      pose[s + n + 'F'] = mix(k => keyValue(k, s, n + 'F', 1));
+    }
+    pose[s + 'Foot'] = mix(k => keyValue(k, s, 'Foot', 90));
+  }
+  return pose;
+}
+
+// Cinématique inverse à deux segments : articulation du milieu (coude ou genou) pour que
+// l'extrémité (main ou pied) atteigne T depuis S. preferFirst choisit entre les deux solutions.
+function ik(S, T, a, b, preferFirst) {
+  const dx = T[0] - S[0], dy = T[1] - S[1], d0 = Math.hypot(dx, dy) || 1e-6, ux = dx / d0, uy = dy / d0;
+  const d = clamp(d0, Math.abs(a - b) + 1e-3, a + b - 1e-3); // hors de portée : membre tendu vers la cible
+  const along = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a * a - along * along));
+  const bx = S[0] + ux * along, by = S[1] + uy * along;
+  const E1 = [bx - uy * h, by + ux * h], E2 = [bx + uy * h, by - ux * h], E = preferFirst(E1, E2) ? E1 : E2;
+  const ex = T[0] - E[0], ey = T[1] - E[1], el = Math.hypot(ex, ey) || 1e-6;
+  return [E, [E[0] + ex / el * b, E[1] + ey / el * b]];
+}
+// Position des mains posées au sol (pompes, planche) : sous les épaules de la pose de départ
+function handTarget(anim) {
+  if (!anim._hand) {
+    const top = solvePose(anim, interpPose(anim, 0), true);
+    anim._hand = [top.lSh[0] + (anim.hands.dx === 'forearm' ? BONE.fArm * (anim.scale ?? 1) : 0), GROUND - 2];
+  }
+  return anim._hand;
+}
+
+// Angles -> positions des articulations (cinématique directe ; inverse pour les mains ou pieds fixés)
+function solvePose(anim, pose, noIK = false) {
+  const front = anim.view === 'front', rad = Math.PI / 180, sc = anim.scale ?? 1;
+  const B = Object.fromEntries(Object.entries(BONE).map(([k, v]) => [k, v * sc]));
+  const vec = (s, name, len) => {
+    const a = pose[s + name] * (front && s === 'l' ? -1 : 1) * rad, f = pose[s + name + 'F'];
+    return [Math.sin(a) * len * f, Math.cos(a) * len * f];
+  };
+  const hipOff = (s) => front ? (s === 'l' ? -B.hipW : B.hipW) : 0;
+  const shOff = (s) => front ? (s === 'l' ? -B.shW : B.shW) : 0;
+  const legs = {};
+  for (const s of SIDES) legs[s] = { th: vec(s, 'Th', B.thigh), sh: vec(s, 'Sh', B.shin) };
+  const ext = (s) => legs[s].th[1] + legs[s].sh[1];
+  const plant = ext('l') >= ext('r') ? 'l' : 'r'; // la jambe d'appui fixe la hauteur des hanches
+  let hip;
+  if (anim.feet) hip = [pose.hipX, pose.hipY]; // pieds fixes (fente) : on anime les hanches
+  else if (anim.root === 'ankle') { // cheville fixe au sol (squat, pompes) : le corps pivote autour
+    const L = legs[plant], ank = [anim.anchorX, GROUND - FOOT_H - pose.jump];
+    hip = [ank[0] - L.sh[0] - L.th[0] - hipOff(plant), ank[1] - L.sh[1] - L.th[1]];
+  } else hip = [anim.anchorX, GROUND - FOOT_H - pose.jump - ext(plant)];
+  const ta = pose.torso * rad, tl = B.torso * pose.torsoF, nl = B.neck * (0.6 + 0.4 * pose.torsoF);
+  const sh = [hip[0] + Math.sin(ta) * tl, hip[1] - Math.cos(ta) * tl];
+  const p = { hipC: hip, shC: sh, head: [sh[0] + Math.sin(ta) * nl, sh[1] - Math.cos(ta) * nl], headR: B.headR };
+  for (const s of SIDES) {
+    const H = [hip[0] + hipOff(s), hip[1]];
+    let K, A;
+    if (anim.feet) [K, A] = ik(H, anim.feet[s], B.thigh, B.shin, (e1, e2) => e1[0] > e2[0]); // genou vers l'avant
+    else { K = [H[0] + legs[s].th[0], H[1] + legs[s].th[1]]; A = [K[0] + legs[s].sh[0], K[1] + legs[s].sh[1]]; }
+    const S = [sh[0] + shOff(s), sh[1]];
+    let E, W;
+    if (anim.hands && !noIK) [E, W] = ik(S, handTarget(anim), B.uArm, B.fArm,
+      anim.hands.pick === 'back' ? (e1, e2) => e1[0] < e2[0] : (e1, e2) => e1[1] > e2[1]);
+    else {
+      const ua = vec(s, 'UA', B.uArm), fa = vec(s, 'FA', B.fArm);
+      E = [S[0] + ua[0], S[1] + ua[1]]; W = [E[0] + fa[0], E[1] + fa[1]];
+    }
+    const fa2 = pose[s + 'Foot'] * rad;
+    const fo = front ? [(s === 'l' ? -1 : 1) * 4, 1.5] : [Math.sin(fa2) * B.foot, Math.cos(fa2) * B.foot];
+    Object.assign(p, { [s + 'Hip']: H, [s + 'Kn']: K, [s + 'An']: A, [s + 'Toe']: [A[0] + fo[0], A[1] + fo[1]],
+                       [s + 'Sh']: S, [s + 'El']: E, [s + 'Wr']: W });
+  }
+  p.headTop = [p.head[0], p.head[1] - B.headR];
+  return p;
+}
+
+const COACH_COLORS = { near: 'rgba(242,244,248,.95)', far: 'rgba(124,135,155,.95)', hl: '#ffcc33',
+                       ghost: 'rgba(61,220,132,.30)', guide: '#3ddc84' };
+
+function drawFigure(ctx, p, view, { hl = new Set(), ghost = false } = {}) {
+  const side = view === 'side';
+  const col = (s, key) => ghost ? COACH_COLORS.ghost : hl.has(key) ? COACH_COLORS.hl
+    : side && s === 'r' ? COACH_COLORS.far : COACH_COLORS.near;
+  const line = (a, b, w, c) => { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); };
+  const limbs = (s) => {
+    line(p[s + 'Sh'], p[s + 'El'], 5, col(s, s + 'El')); line(p[s + 'El'], p[s + 'Wr'], 4.5, col(s, s + 'Wr'));
+    line(p[s + 'Hip'], p[s + 'Kn'], 6.5, col(s, s + 'Kn')); line(p[s + 'Kn'], p[s + 'An'], 5.5, col(s, s + 'An'));
+    line(p[s + 'An'], p[s + 'Toe'], 4, col(s, ''));
+  };
+  const body = ghost ? COACH_COLORS.ghost : COACH_COLORS.near;
+  const hipCol = ghost ? COACH_COLORS.ghost : (hl.has('lHip') || hl.has('rHip')) ? COACH_COLORS.hl : body;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (side) limbs('r'); // côté éloigné derrière
+  // buste : trapèze de face, trait épais de profil
+  if (side) line(p.hipC, p.shC, 9, !ghost && hl.has('torso') ? COACH_COLORS.hl : body);
+  else {
+    ctx.fillStyle = body; ctx.beginPath();
+    ctx.moveTo(...p.lSh); ctx.lineTo(...p.rSh); ctx.lineTo(...p.rHip); ctx.lineTo(...p.lHip); ctx.closePath(); ctx.fill();
+    line(p.lSh, p.rSh, 5, body); line(p.lHip, p.rHip, 6, hipCol);
+  }
+  line(p.shC, p.head, 4, body);
+  ctx.fillStyle = body; ctx.beginPath(); ctx.arc(...p.head, p.headR, 0, Math.PI * 2); ctx.fill();
+  if (side && !ghost) { ctx.fillStyle = '#0e1116'; ctx.beginPath(); ctx.arc(p.head[0] + 4, p.head[1] - 1, 1.6, 0, Math.PI * 2); ctx.fill(); } // regard
+  if (!side) limbs('l'); limbs(side ? 'l' : 'r');
+  if (!ghost) for (const j of hl) if (p[j]) { ctx.fillStyle = COACH_COLORS.hl; ctx.beginPath(); ctx.arc(...p[j], 3.5, 0, Math.PI * 2); ctx.fill(); }
+}
+
+// Démonstration de base de chaque exercice
+const COACH_BASE = {
+  squat: { anim: 'squat-side', caption: 'Squat parfait : cuisses parallèles au sol, dos droit, talons au sol' },
+  jack:  { anim: 'jack',       caption: 'Parfait : bras par le côté jusqu\'au-dessus de la tête, jambes écartées' },
+  knees: { anim: 'knees-side', caption: 'Parfait : genou à hauteur de hanche, une jambe puis l\'autre' },
+  pushup: { anim: 'pushup-side', caption: 'Parfait : corps gainé, coudes à 90° en bas, bras tendus en haut' },
+  plank:  { anim: 'plank-side',  caption: 'Parfait : coudes sous les épaules, corps droit, respire' },
+  lunge:  { anim: 'lunge-side',  caption: 'Parfait : genou arrière près du sol, genou avant à 90°, buste droit' },
+};
+// Ce que montre le mannequin pour chaque conseil : fantôme vert = position à atteindre
+const COACH_TIPS = {
+  'deeper':      { anim: 'squat-side',  hl: ['lKn','rKn'], ghostKey: 2, lineJoint: 'lKn', lineKey: 2 },
+  'knees-out':   { anim: 'squat-front', hl: ['lKn','rKn'], ghostKey: 2, arrows: 'knees' },
+  'hips-level':  { anim: 'squat-front', hl: ['lHip','rHip'], level: true },
+  'slower':      { slow: true },
+  'arms-up':     { anim: 'jack', hl: ['lEl','rEl','lWr','rWr'], ghostKey: 4, lineJoint: 'lSh', lineKey: 0 },
+  'arms-head':   { anim: 'jack', hl: ['lEl','rEl','lWr','rWr'], ghostKey: 4, lineJoint: 'headTop', lineKey: 0 },
+  'legs-wide':   { anim: 'jack', hl: ['lKn','rKn','lAn','rAn'], ghostKey: 4, arrows: 'ankles' },
+  'knee-higher': { anim: 'knees-side', liftedKnee: true, ghostKey: 1, lineJoint: 'lHip', lineKey: 0 },
+  'one-knee':    { anim: 'knees-side', liftedKnee: true, slow: true }, // ralenti : on voit qu'un seul pied quitte le sol
+  // Sans « anim » : le conseil reprend l'animation de l'exercice en cours (pompes ou planche)
+  'push-deeper': { hl: ['lEl','lWr'], ghostKey: 2, lineJoint: 'lSh', lineKey: 2 },
+  'hips-sag':    { hl: ['lKn','torso'], alignLine: true },
+  'hips-pike':   { hl: ['lKn','torso'], alignLine: true },
+  'lunge-deeper':{ hl: ['lKn','rKn'], ghostKey: 2, lineJoint: 'lKn', lineKey: 2 },
+  'torso-up':    { hl: ['torso'], vertical: true },
+};
+
+class Coach {
+  constructor(canvas, caption, box) {
+    this.ctx = canvas.getContext('2d'); this.caption = caption; this.box = box;
+    this.ex = 'squat'; this.tip = null; this.tipUntil = 0; this.phase = 0; this.lastT = null; this.anim = null;
+  }
+  setExercise(ex) { this.ex = ex; this.tip = null; this.render(); }
+  showTip(t, now) { this.tip = t; this.tipUntil = now + 4500; this.render(); }
+  render() {
+    this.box.classList.toggle('tip', !!this.tip);
+    this.caption.textContent = this.tip ? this.tip.text : COACH_BASE[this.ex].caption;
+  }
+  draw(now) {
+    if (this.tip && now > this.tipUntil) { this.tip = null; this.render(); }
+    const spec = { ...COACH_BASE[this.ex], ...(this.tip ? COACH_TIPS[this.tip.code] : {}) };
+    const anim = ANIMS[spec.anim];
+    if (this.anim && this.anim !== spec.anim) this.phase = 0; // nouvelle animation : on repart du début
+    this.anim = spec.anim;
+    const period = anim.period * (spec.slow ? 2 : 1); // deux fois plus lent si « trop rapide »
+    if (this.lastT !== null) this.phase = (this.phase + (now - this.lastT) / period) % 1;
+    this.lastT = now;
+    const atKey = (k) => solvePose(anim, interpPose(anim, anim.keys[k].t));
+    const p = solvePose(anim, interpPose(anim, this.phase)), ctx = this.ctx, cv = ctx.canvas;
+    // Exercices au sol : cadre horizontal et figure agrandie ×1,4 (sinon elle occupe le bas d'un cadre vertical)
+    const land = !!anim.landscape;
+    if (this.land !== land) {
+      this.land = land; cv.width = land ? 300 : 200; cv.height = land ? 200 : 300;
+      cv.style.aspectRatio = land ? '150 / 100' : '100 / 150'; this.box.classList.toggle('land', land);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    if (land) ctx.setTransform(2.8, 0, 0, 2.8, 0, -200); else ctx.setTransform(2, 0, 0, 2, 0, 0);
+    ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(8, GROUND + 1); ctx.lineTo(92, GROUND + 1); ctx.stroke(); // sol
+    if (spec.ghostKey !== undefined) drawFigure(ctx, atKey(spec.ghostKey), anim.view, { ghost: true });
+    // repères : ligne cible ou niveau des hanches
+    ctx.strokeStyle = COACH_COLORS.guide; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+    if (spec.lineJoint) { const y = atKey(spec.lineKey)[spec.lineJoint][1];
+      ctx.beginPath(); ctx.moveTo(10, y); ctx.lineTo(90, y); ctx.stroke(); }
+    if (spec.level) { const y = p.hipC[1]; ctx.beginPath(); ctx.moveTo(25, y); ctx.lineTo(75, y); ctx.stroke(); }
+    ctx.setLineDash([]);
+    const hl = new Set(spec.hl || []);
+    if (spec.liftedKnee) hl.add(p.lKn[1] < p.rKn[1] ? 'lKn' : 'rKn'); // seulement le genou levé
+    drawFigure(ctx, p, anim.view, { hl });
+    // repères tracés par-dessus la figure (sinon cachés par le corps)
+    ctx.strokeStyle = COACH_COLORS.guide; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+    if (spec.vertical) { // verticale au-dessus des hanches : le buste doit la suivre
+      const [x, y] = p.hipC; ctx.beginPath(); ctx.moveTo(x, y + 4); ctx.lineTo(x, y - 52); ctx.stroke(); }
+    if (spec.alignLine) { // ligne droite pied → épaule : le corps doit la suivre
+      const a = p.lAn, b = p.lSh, ex = (b[0] - a[0]) * 0.15, ey = (b[1] - a[1]) * 0.15;
+      ctx.beginPath(); ctx.moveTo(a[0] - ex, a[1] - ey - 3); ctx.lineTo(b[0] + ex, b[1] + ey - 3); ctx.stroke(); }
+    ctx.setLineDash([]);
+    // flèches « vers l'extérieur »
+    if (spec.arrows) {
+      const [a, b] = spec.arrows === 'knees' ? ['lKn', 'rKn'] : ['lAn', 'rAn'];
+      ctx.strokeStyle = ctx.fillStyle = COACH_COLORS.hl; ctx.lineWidth = 2;
+      for (const [j, dir] of [[a, -1], [b, 1]]) {
+        const [x, y] = p[j], x1 = x + dir * 6, x2 = x + dir * 15;
+        ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x2 + dir * 4, y); ctx.lineTo(x2 - dir * 1, y - 4); ctx.lineTo(x2 - dir * 1, y + 4); ctx.fill();
+      }
+    }
+  }
+}
+
+// Exposé pour les tests automatiques (séquences de repères simulées)
+window.__ascension = { CONFIG, SquatCounter, JackCounter, KneeCounter, PushupCounter, PlankCounter, LungeCounter,
+                       ViewDetector, Coach, ANIMS, BONE, interpPose, solvePose };
+
+// ---------------------------------------------------------------------------
+// Interface
+// ---------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
+const coach = new Coach($('coach-canvas'), $('coach-caption'), $('coach'));
+let landmarker = null, delegate = '', current = 'squat', counter = new SquatCounter(), viewDetector = new ViewDetector();
+let requiredNow = [];
+const stats = Object.fromEntries(Object.keys(COUNTERS).map(k => [k, { critique:0, normale:0, non:0 }]));
+let audio = null, lastVideoTime = -1, frames = 0, fpsT = performance.now(), lastTimeout = null, running = false;
+
+function setStatus(msg, alert = false) {
+  if ($('status').textContent !== msg) $('status').textContent = msg;
+  $('status').classList.toggle('alert', alert);
+}
+
+function refreshScore() {
+  const s = stats[current];
+  $('count').textContent = counter.display ? counter.display() : s.critique + s.normale; // gainage : temps tenu
+  $('n-crit').textContent = s.critique; $('n-ok').textContent = s.normale; $('n-no').textContent = s.non;
+}
+
+function selectExercise(ex) {
+  current = ex; counter = new COUNTERS[ex]();
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.ex === ex));
+  $('instruction').textContent = counter.instruction;
+  $('last').textContent = ''; refreshScore(); coach.setExercise(ex);
+}
+
+function beep(quality) {
+  if (!audio) return;
+  const tones = quality === 'critique' ? [880, 1320] : quality === 'normale' ? [660] : [220];
+  tones.forEach((f, i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.09;
+    o.frequency.value = f; o.type = quality === 'non' ? 'square' : 'sine';
+    g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.16);
+  });
+}
+
+const LABELS = { critique: ['PARFAIT', '★★★'], normale: ['BIEN', '★★☆'], non: ['PAS COMPTÉ', '☆☆☆'] };
+function registerRep(ev, now) {
+  stats[current][ev.quality]++; refreshScore(); beep(ev.quality);
+  const [label, stars] = LABELS[ev.quality];
+  const el = $('last'); el.className = ev.quality; el.style.opacity = 1;
+  el.innerHTML = `${label}<span class="stars">${stars}</span>` + (ev.tips.length ? `<small>${ev.tips[0].text}</small>` : '');
+  if (ev.tips.length) coach.showTip(ev.tips[0], now);
+  clearTimeout(lastTimeout); lastTimeout = setTimeout(() => { el.style.opacity = 0.35; }, 2500);
+}
+
+function draw(lm) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!lm) return;
+  const W = canvas.width, H = canvas.height, ok = (p) => vis(p) >= CONFIG.minVisibility;
+  ctx.lineWidth = Math.max(3, W / 160); ctx.lineCap = 'round';
+  for (const [a, b] of BONES) {
+    if (!ok(lm[a]) || !ok(lm[b])) continue;
+    ctx.strokeStyle = 'rgba(91,140,255,.9)';
+    ctx.beginPath(); ctx.moveTo(lm[a].x * W, lm[a].y * H); ctx.lineTo(lm[b].x * W, lm[b].y * H); ctx.stroke();
+  }
+  for (const i of new Set([...BONES.flat(), P.nose])) {
+    const p = lm[i];
+    ctx.fillStyle = ok(p) ? (requiredNow.includes(i) ? '#ffcc33' : '#ffffff') : 'rgba(255,92,92,.8)';
+    ctx.beginPath(); ctx.arc(p.x * W, p.y * H, Math.max(4, W / 110), 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function handle(lm, t) {
+  if (!lm) { draw(null); setStatus('Je ne te vois pas : place-toi face au téléphone, corps entier visible'); return; }
+  // MediaPipe donne x en fraction de la largeur et y en fraction de la hauteur :
+  // on met x à l'échelle pour comparer largeurs et hauteurs dans la même unité.
+  const k = (canvas.width || 1) / (canvas.height || 1);
+  const lmN = lm.map(p => ({ x: p.x * k, y: p.y, visibility: p.visibility }));
+  const view = viewDetector.update(lmN);
+  const req = counter.required(view, lmN);
+  requiredNow = req || [];
+  draw(lm);
+  const showDebug = () => { if ($('debug').classList.contains('on')) $('debug').textContent =
+    Object.entries({ vue: `${VIEW_LABEL[view]} (${viewDetector.o.toFixed(2)})`, ...counter.metrics, calcul: delegate })
+      .map(([key, v]) => `${key.padEnd(20)} ${v}`).join('\n'); };
+  if (!req) { setStatus(counter.viewHint, true); showDebug(); return; }
+  if (!req.every(i => vis(lm[i]) >= CONFIG.minVisibility)) { setStatus(counter.hint); showDebug(); return; }
+  const out = counter.update(lmN, t, view);
+  if (!out) { setStatus(counter.hint); showDebug(); return; }
+  setStatus(out.calibrating ? 'Tiens-toi droit, immobile, 2 secondes…'
+    : out.message || `C'est parti (${VIEW_LABEL[view]}) ! ${counter.instruction}`);
+  out.events.forEach(ev => registerRep(ev, t));
+  if (counter.display) $('count').textContent = counter.display();
+  showDebug();
+}
+
+function loop() {
+  if (!running) return;
+  const t = performance.now();
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, t);
+    handle(res.landmarks?.[0] ?? null, t);
+    frames++;
+    if (t - fpsT > 1000) { $('fps').textContent = Math.round(frames * 1000 / (t - fpsT)) + ' img/s'; frames = 0; fpsT = t; }
+  }
+  coach.draw(t);
+  if (video.ended) setStatus('Fin de la vidéo. Recharge la page pour en analyser une autre.');
+  requestAnimationFrame(loop);
+}
+
+async function begin(mirror) {
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  $('stage').classList.toggle('mirror', mirror);
+  $('start').style.display = 'none';
+  await new Promise(r => video.readyState >= 1 ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  await video.play();
+  try { await navigator.wakeLock?.request('screen'); } catch {} // garde l'écran allumé
+  running = true; loop();
+}
+
+$('btn-camera').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    video.srcObject = stream;
+    await begin(true);
+  } catch (e) {
+    $('model-state').innerHTML = '<b style="color:#ff5c5c">Caméra inaccessible.</b> Autorise la caméra pour cette page. '
+      + 'Sur téléphone, la page doit être ouverte via une adresse <b>https://</b>. (' + e.name + ')';
+  }
+};
+$('btn-video').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  video.src = URL.createObjectURL(f); video.loop = false;
+  await begin(false);
+};
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => selectExercise(b.dataset.ex));
+$('btn-debug').onclick = () => $('debug').classList.toggle('on');
+$('btn-reset').onclick = () => { stats[current] = { critique:0, normale:0, non:0 }; selectExercise(current); };
+selectExercise('squat');
+
+// Chargement du modèle MediaPipe (version « lite », la plus rapide) : GPU si possible, sinon processeur
+try {
+  const { FilesetResolver, PoseLandmarker } =
+    await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const fileset = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const options = (d) => ({
+    baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate: d },
+    runningMode: 'VIDEO', numPoses: 1,
+    minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+  try { landmarker = await PoseLandmarker.createFromOptions(fileset, options('GPU')); delegate = 'GPU'; }
+  catch { landmarker = await PoseLandmarker.createFromOptions(fileset, options('CPU')); delegate = 'processeur'; }
+  $('model-state').textContent = `Modèle prêt (${delegate}).`;
+  $('btn-camera').disabled = false; $('btn-video').disabled = false;
+  window.__ascension.ready = delegate;
+} catch (e) {
+  $('model-state').innerHTML = '<b style="color:#ff5c5c">Impossible de charger le modèle.</b> Vérifie ta connexion internet. (' + e.message + ')';
+  window.__ascension.error = e.message;
+}
+</script>
+</body>
+</html>

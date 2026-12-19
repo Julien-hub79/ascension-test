@@ -86,7 +86,11 @@
   #hud, #setup, #end, #btn-pause { display:none; }
   body.combat #hud { display:block; }
   body.combat #btn-pause { display:inline-block; }
-  body.combat header, body.combat #count, body.combat #score, body.combat #btn-reset { display:none; }
+  body.combat header, body.combat #count, body.combat #score, body.combat #btn-reset,
+  body.combat #fps, body.combat #btn-debug, body.combat #status:empty, body.combat #turn > div:empty { display:none; }
+  body.combat footer { background:none; justify-content:flex-end; }
+  body.combat.acting #coach:not(.tip) { display:none; } /* mannequin : entre les actions et pour corriger seulement */
+  body.combat #last small { font-size:max(15px, 4.2vmin); }
   body.combat #coach { top:calc(env(safe-area-inset-top) + 25vmin); }
   body.combat #last { top:47%; left:50%; transform:translateX(-50%); text-align:center; max-width:92vw; }
   #enemy { position:fixed; top:calc(env(safe-area-inset-top) + 8px); left:50%; transform:translateX(-50%);
@@ -108,8 +112,9 @@
           text-shadow:0 3px 14px rgba(0,0,0,.8); }
   #turn-kind { font-size:max(15px, 4.2vmin); font-weight:800; color:var(--crit); }
   #turn-ex { font-size:max(24px, 7.5vmin); font-weight:900; line-height:1.1; }
-  #turn-prog { font-size:16vmin; font-weight:900; line-height:1; margin-top:4px; }
-  #turn-sub { font-size:max(14px, 3.6vmin); font-weight:700; color:var(--muted); }
+  #turn-prog { font-size:20vmin; font-weight:900; line-height:1; margin-top:4px; }
+  #turn-sub { font-size:max(17px, 4.6vmin); font-weight:800; }
+  body.acting #turn { max-width:92vw; }
   #hero { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 150px);
           width:min(80vw, 420px); }
   #hero.hit .bar { animation:flash .4s; }
@@ -972,37 +977,49 @@ class Coach {
 const COMBAT = {
   heroHp: 100,
   maxTries: 1.5, // tentatives max par action (Pas compté inclus) = objectif × 1,5 : évite l'acharnement fatigué
-  firstRestMs: 10000, restMs: 15000, floorRestMs: 12000, wonMs: 5000,
+  firstRestMs: 14000, restMs: 15000, floorRestMs: 12000, wonMs: 5000,
   stars: { two: 0.4, three: 0.7 }, // part de Parfait pour ★★ / ★★★ (et tous les ennemis vaincus)
+  // Règle expliquée une seule fois, au début du combat
+  rule: 'Vide sa barre de vie avec tes mouvements : un mouvement parfait frappe deux fois plus fort.',
+  // Annonce « mouvement d'abord » : le nombre et le mouvement, puis le but dans le jeu (goal).
+  // Attaque : Parfait = double dégâts. Esquive : Parfait = aucun dégât + riposte. Bouclier : bloc de 5 s Parfait = tout bloqué.
   fights: [
-    { name: 'Loup des neiges', who: 'Le loup des neiges', icon: '🐺', hp: 110, setup: 'debout', rounds: 2,
+    { name: 'Loup des neiges', who: 'Le loup des neiges', icon: '🐺', hp: 115, setup: 'debout', rounds: 2,
       intro: 'Un loup des neiges te barre le chemin !',
       turns: [
-        { ex: 'squat', kind: 'atk', reps: 8, act: 'Frappe lourde', dmg: { critique: 6, normale: 3 } },
-        { ex: 'lunge', kind: 'def', reps: 6, act: 'Esquive', hit: 3, riposte: 2, switchAt: 3,
-          call: 'Le loup bondit ! Esquive avec 6 fentes, 3 par jambe.' },
-        { ex: 'jack', kind: 'atk', reps: 12, act: 'Sort de vitesse', dmg: { critique: 3, normale: 2 } },
-        { ex: 'knees', kind: 'atk', reps: 16, act: 'Charge', dmg: { critique: 2, normale: 1 } },
+        { ex: 'squat', kind: 'atk', reps: 8, goal: 'pour frapper le loup', dmg: { critique: 6, normale: 3 } },
+        { ex: 'lunge', kind: 'def', reps: 6, goal: 'pour esquiver ses crocs', hit: 3, riposte: 2, switchAt: 3,
+          extra: '3 par jambe.' },
+        { ex: 'jack', kind: 'atk', reps: 12, goal: 'pour frapper le loup', dmg: { critique: 4, normale: 2 } },
+        { ex: 'knees', kind: 'atk', reps: 16, goal: 'pour frapper le loup', dmg: { critique: 2, normale: 1 } },
       ] },
     { name: 'Gardien de pierre', who: 'Le gardien de pierre', icon: '🗿', hp: 70, setup: 'sol', rounds: 1, boss: true,
       intro: 'Le gardien de pierre se réveille !',
       turns: [
-        { ex: 'pushup', kind: 'atk', reps: 6, act: 'Attaque spéciale', dmg: { critique: 8, normale: 5 } },
-        { ex: 'plank', kind: 'shield', holdMs: 20000, act: 'Bouclier', hit: 6,
-          call: 'Le gardien lève son poing ! Bouclier : tiens la planche 20 secondes.' },
-        { ex: 'pushup', kind: 'atk', reps: 6, act: 'Attaque spéciale', dmg: { critique: 8, normale: 5 } },
-        { ex: 'plank', kind: 'shield', holdMs: 20000, act: 'Bouclier', hit: 6,
-          call: 'Il frappe encore ! Bouclier : 20 secondes de planche.' },
-        { ex: 'pushup', kind: 'atk', reps: 6, act: 'Attaque spéciale', dmg: { critique: 8, normale: 5 } },
+        { ex: 'pushup', kind: 'atk', reps: 6, goal: 'pour frapper le gardien', dmg: { critique: 8, normale: 4 } },
+        { ex: 'plank', kind: 'shield', holdMs: 20000, goal: 'pour bloquer ses coups', hit: 6 },
+        { ex: 'pushup', kind: 'atk', reps: 6, goal: 'pour frapper le gardien', dmg: { critique: 8, normale: 4 } },
+        { ex: 'plank', kind: 'shield', holdMs: 20000, goal: 'pour bloquer ses coups', hit: 6 },
+        { ex: 'pushup', kind: 'atk', reps: 6, goal: 'pour frapper le gardien', dmg: { critique: 8, normale: 4 } },
       ] },
   ],
 };
 const EX_NAMES = { squat: 'Squats', jack: 'Jumping jacks', knees: 'Montées de genoux',
                    pushup: 'Pompes', plank: 'Gainage', lunge: 'Fentes' };
-const KIND_LABEL = { atk: '⚔️ ATTAQUE', def: '💨 ESQUIVE', shield: '🛡️ BOUCLIER' };
-const turnGoal = (tu) => tu.kind === 'shield' ? `${tu.holdMs / 1000} secondes de planche`
+const EX_PERFECT = { squat: 'Un squat parfait', jack: 'Un jumping jack parfait', knees: 'Une montée de genou parfaite',
+                     pushup: 'Une pompe parfaite', lunge: 'Une fente parfaite' };
+// « 8 squats », « 20 secondes de planche »
+const turnCount = (tu) => tu.kind === 'shield' ? `${tu.holdMs / 1000} secondes de planche`
   : `${tu.reps} ${EX_NAMES[tu.ex].toLowerCase()}`;
-
+// Phrase dite au début de l'action : le but concret, puis ce que rapporte un Parfait
+function turnCall(tu) {
+  if (tu.kind === 'shield') return `Tiens la planche ${tu.holdMs / 1000} secondes ${tu.goal} ! Bien droit, tout est bloqué.`;
+  const perfect = tu.kind === 'atk' ? `${EX_PERFECT[tu.ex]} frappe deux fois plus fort.`
+    : `${EX_PERFECT[tu.ex]} évite tout et contre-attaque.`;
+  return `${turnCount(tu)} ${tu.goal} ! ${tu.extra ? tu.extra + ' ' : ''}${perfect}`;
+}
+// Rappel court à l'écran, sous le compteur
+const PERFECT_HINT = { atk: '★ Parfait = coup double', def: '★ Parfait = esquive + riposte', shield: '★ Bien droit = tout bloqué' };
 // Déroulé : repos (annonce de l'action suivante) → action (compteur actif) → repos … → victoire → combat suivant.
 // Ne dépend ni de la caméra ni de l'écran : « ui » fournit l'affichage, la voix et le compteur.
 class Combat {
@@ -1021,7 +1038,7 @@ class Combat {
     if (f.setup === 'sol') {
       this.state = 'setup'; this.ui.setup(f, true);
       this.ui.say(`${f.intro} Pose le téléphone au sol, sur le côté, puis appuie sur C'est prêt.`);
-    } else this.rest(now, this.fi === 0 ? COMBAT.firstRestMs : COMBAT.restMs, f.intro);
+    } else this.rest(now, this.fi === 0 ? COMBAT.firstRestMs : COMBAT.restMs, f.intro + (this.fi === 0 ? ' ' + COMBAT.rule : ''));
   }
   confirmSetup(now) {
     if (this.state !== 'setup') return;
@@ -1030,12 +1047,12 @@ class Combat {
   rest(now, ms, lead = 'Récupère.') {
     this.state = 'rest'; this.until = now + ms; this.lead = lead; this.lastSec = null;
     this.ui.prepare(this.turn.ex); // le mannequin montre déjà le prochain mouvement
-    this.ui.say(`${lead} Prochaine action : ${this.turn.act}, ${turnGoal(this.turn)}.`);
+    this.ui.say(`${lead} Ensuite : ${turnCount(this.turn)} ${this.turn.goal}.`);
   }
   beginTurn(now) {
     this.state = 'active'; this.done = 0; this.tries = 0; this.holdOffset = 0;
     this.ui.startCounter(this.turn.ex);
-    this.ui.say(this.turn.call ?? `${this.turn.act} ! ${turnGoal(this.turn)}.`);
+    this.ui.say(turnCall(this.turn));
   }
   tick(now) {
     if (this.state === 'rest') {
@@ -1128,6 +1145,7 @@ let landmarker = null, delegate = '', current = 'squat', counter = new SquatCoun
 let requiredNow = [];
 const stats = Object.fromEntries(Object.keys(COUNTERS).map(k => [k, { critique:0, normale:0, non:0 }]));
 let mode = 'test'; // 'test' (onglets, un mouvement à la fois) ou 'combat'
+let lastFrameT = 0, lastKickT = 0; // surveillance de la caméra
 let audio = null, lastVideoTime = -1, frames = 0, fpsT = performance.now(), lastTimeout = null, running = false;
 
 function setStatus(msg, alert = false) {
@@ -1227,40 +1245,39 @@ function renderCombat(now) {
   $('enemy-bar').firstChild.style.width = (100 * c.enemyHp / f.hp) + '%';
   $('enemy-bar').lastChild.textContent = `${c.enemyHp} / ${f.hp}`;
   $('hero-bar').firstChild.style.width = (100 * c.heroHp / COMBAT.heroHp) + '%';
-  $('hero-bar').lastChild.textContent = `Toi ❤ ${c.heroHp} / ${COMBAT.heroHp}`;
+  $('hero-bar').lastChild.textContent = `Toi ❤ ${c.heroHp}`;
   const st = c.state === 'paused' ? c.paused.state : c.state;
+  // Écran allégé : en haut le rappel du Parfait, puis le mouvement, le compteur géant et le but
   let kind = '', ex = '', prog = '', sub = '';
   if (st === 'active') {
-    kind = `${KIND_LABEL[tu.kind]} · ${tu.act}`; ex = EX_NAMES[tu.ex];
+    kind = PERFECT_HINT[tu.kind]; ex = tu.kind === 'shield' ? 'Planche' : EX_NAMES[tu.ex];
     prog = tu.kind === 'shield' ? `${Math.floor(c.done / 1000)} / ${tu.holdMs / 1000} s` : `${c.done} / ${tu.reps}`;
-    sub = tu.kind === 'atk' ? `Parfait = critique (${tu.dmg.critique} dégâts)`
-        : tu.kind === 'def' ? 'Parfait = esquive + riposte' : 'Parfait = tout est bloqué';
+    sub = tu.goal;
   } else if (st === 'rest') {
-    kind = '😮‍💨 RÉCUPÈRE'; ex = `Prochain : ${EX_NAMES[tu.ex]}`;
+    kind = 'Récupère'; ex = `Ensuite : ${turnCount(tu)}`;
     prog = String(Math.max(0, Math.ceil((c.until - now) / 1000)));
-    sub = `${KIND_LABEL[tu.kind]} · ${tu.act} · ${turnGoal(tu)}`;
-  } else if (st === 'won') { kind = c.results.at(-1)?.defeated ? '🏆 VICTOIRE' : '🏃 FUITE'; ex = c.wonMsg; }
-  if (c.state === 'paused') kind = '⏸ PAUSE';
+    sub = tu.goal;
+  } else if (st === 'won') { kind = c.results.at(-1)?.defeated ? '🏆 VICTOIRE' : '🏃 IL FUIT'; ex = c.wonMsg; }
+  if (c.state === 'paused') { kind = '⏸ PAUSE'; prog = ''; }
   setText('turn-kind', kind); setText('turn-ex', ex); setText('turn-prog', prog); setText('turn-sub', sub);
+  document.body.classList.toggle('acting', c.state === 'active'); // le mannequin se cache pendant l'effort, sauf correction
 }
 function combatFrame(now) { combat.tick(now); renderCombat(now); }
-function combatStatus(now) {
-  const c = combat;
-  return c.state === 'rest' ? `${c.lead} Prochaine action dans ${Math.max(0, Math.ceil((c.until - now) / 1000))} s`
-    : c.state === 'setup' ? 'Pose le téléphone au sol, sur le côté, puis appuie sur « C\'est prêt »'
-    : c.state === 'won' ? c.wonMsg : c.state === 'paused' ? 'En pause : appuie sur Reprendre' : '';
-}
+// En combat, la bande du bas ne sert qu'aux problèmes (caméra, cadrage) : le reste est dans la carte d'action
+function combatStatus(now) { return ''; }
 
 function draw(lm) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!lm) return;
   const W = canvas.width, H = canvas.height, ok = (p) => vis(p) >= CONFIG.minVisibility;
-  ctx.lineWidth = Math.max(3, W / 160); ctx.lineCap = 'round';
+  const light = mode === 'combat'; // en combat : squelette discret, sans points
+  ctx.lineWidth = Math.max(light ? 2 : 3, W / (light ? 240 : 160)); ctx.lineCap = 'round';
   for (const [a, b] of BONES) {
     if (!ok(lm[a]) || !ok(lm[b])) continue;
-    ctx.strokeStyle = 'rgba(91,140,255,.9)';
+    ctx.strokeStyle = light ? 'rgba(91,140,255,.55)' : 'rgba(91,140,255,.9)';
     ctx.beginPath(); ctx.moveTo(lm[a].x * W, lm[a].y * H); ctx.lineTo(lm[b].x * W, lm[b].y * H); ctx.stroke();
   }
+  if (light) return;
   for (const i of new Set([...BONES.flat(), P.nose])) {
     const p = lm[i];
     ctx.fillStyle = ok(p) ? (requiredNow.includes(i) ? '#ffcc33' : '#ffffff') : 'rgba(255,92,92,.8)';
@@ -1287,7 +1304,7 @@ function handle(lm, t) {
   const out = counter.update(lmN, t, view);
   if (!out) { setStatus(counter.hint); showDebug(); return; }
   setStatus(out.calibrating ? 'Tiens-toi droit, immobile, 2 secondes…'
-    : out.message || `C'est parti (${VIEW_LABEL[view]}) ! ${counter.instruction}`);
+    : out.message || (mode === 'combat' ? '' : `C'est parti (${VIEW_LABEL[view]}) ! ${counter.instruction}`));
   out.events.forEach(ev => registerRep(ev, t));
   if (counter.display) $('count').textContent = counter.display();
   showDebug();
@@ -1300,8 +1317,13 @@ function loop() {
     lastVideoTime = video.currentTime;
     const res = landmarker.detectForVideo(video, t);
     handle(res.landmarks?.[0] ?? null, t);
-    frames++;
+    frames++; lastFrameT = t;
     if (t - fpsT > 1000) { $('fps').textContent = Math.round(frames * 1000 / (t - fpsT)) + ' img/s'; frames = 0; fpsT = t; }
+  }
+  // Caméra figée (fréquent sur téléphone après la demande d'autorisation ou un changement d'appli) : on la relance
+  else if (video.srcObject && !video.ended && t - lastFrameT > 2500 && t - lastKickT > 2500) {
+    lastKickT = t; video.play().catch(() => {});
+    setStatus('La caméra ne répond pas : touche l\'écran pour la relancer', true);
   }
   coach.draw(t);
   if (mode === 'combat') combatFrame(t);
@@ -1315,7 +1337,7 @@ function unlockSound() { // à appeler pendant le clic : sinon Android bloque le
 }
 function startCombat(now) {
   mode = 'combat'; document.body.classList.add('combat'); $('end').style.display = 'none';
-  $('btn-pause').textContent = 'Pause'; combat.start(now);
+  $('btn-pause').textContent = 'Pause'; setStatus(''); combat.start(now);
 }
 function startTest() {
   mode = 'test'; document.body.classList.remove('combat'); $('end').style.display = 'none';
@@ -1330,8 +1352,15 @@ async function begin(mirror) {
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   await video.play();
   try { await navigator.wakeLock?.request('screen'); } catch {} // garde l'écran allumé
-  running = true; loop();
+  lastFrameT = performance.now(); running = true; loop();
 }
+// Retour sur la page (appel, notification, écran verrouillé) : relancer la vidéo et garder l'écran allumé
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !running) return;
+  video.play().catch(() => {});
+  try { await navigator.wakeLock?.request('screen'); } catch {}
+});
+document.addEventListener('pointerdown', () => { if (running && video.srcObject && video.paused) video.play().catch(() => {}); });
 
 async function launchCamera(wantCombat) {
   unlockSound();

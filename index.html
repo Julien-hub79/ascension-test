@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1116">
-<title>Test de détection — L'Ascension</title>
+<title>L'Ascension — prototype</title>
 <!--
   Test technique n°1 du prototype « L'Ascension ».
   Objectif : vérifier que la caméra du téléphone détecte le corps, compte les répétitions
@@ -14,6 +14,7 @@
   et sont regroupés dans CONFIG pour être ajustés facilement.
   v2 : libellés Parfait/Bien/Pas compté, détection de l'orientation (face, trois-quarts, profil),
        squat de profil, mannequin animé qui montre le mouvement et les corrections.
+  v3 : pompes, gainage, fentes ; premier combat jouable « Le Col des Loups » (COMBAT + classe Combat).
 -->
 <style>
   :root { --bg:#0e1116; --panel:rgba(14,17,22,.78); --text:#f2f4f8; --muted:#9aa4b2;
@@ -80,6 +81,53 @@
   #start .big:disabled { opacity:.45; cursor:default; }
   #model-state { margin-top:14px; font-size:14px; color:var(--muted); text-align:center; }
   #file { display:none; }
+
+  /* ---- Combat ---- (lisible à 2–3 m : gros caractères, barres épaisses) */
+  #hud, #setup, #end, #btn-pause { display:none; }
+  body.combat #hud { display:block; }
+  body.combat #btn-pause { display:inline-block; }
+  body.combat header, body.combat #count, body.combat #score, body.combat #btn-reset { display:none; }
+  body.combat #coach { top:calc(env(safe-area-inset-top) + 25vmin); }
+  body.combat #last { top:47%; left:50%; transform:translateX(-50%); text-align:center; max-width:92vw; }
+  #enemy { position:fixed; top:calc(env(safe-area-inset-top) + 8px); left:50%; transform:translateX(-50%);
+           width:min(94vw, 560px); display:flex; align-items:center; gap:12px; padding:8px 12px;
+           border-radius:14px; background:var(--panel); }
+  #enemy-icon { font-size:14vmin; line-height:1; }
+  #enemy.hit #enemy-icon { animation:shake .35s; }
+  #enemy.dead #enemy-icon { opacity:.3; filter:grayscale(1); }
+  @keyframes shake { 0%,100% { transform:none; } 25% { transform:translateX(-10px) rotate(-8deg); } 75% { transform:translateX(10px) rotate(8deg); } }
+  #enemy .who { flex:1; }
+  #enemy-name { font-size:max(18px, 4.6vmin); font-weight:800; margin-bottom:6px; }
+  .bar { position:relative; height:max(16px, 3.6vmin); border-radius:99px; background:#2a3140; overflow:hidden; }
+  .bar > i { position:absolute; inset:0 auto 0 0; width:100%; transition:width .35s; }
+  .bar > span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+                font-size:max(12px, 2.6vmin); font-weight:800; text-shadow:0 1px 3px #000; }
+  #enemy-bar > i { background:linear-gradient(90deg, #ff5c5c, #ff9a5c); }
+  #hero-bar > i { background:linear-gradient(90deg, #3ddc84, #a6e35d); }
+  #turn { position:fixed; left:14px; top:calc(env(safe-area-inset-top) + 25vmin); max-width:58vw;
+          text-shadow:0 3px 14px rgba(0,0,0,.8); }
+  #turn-kind { font-size:max(15px, 4.2vmin); font-weight:800; color:var(--crit); }
+  #turn-ex { font-size:max(24px, 7.5vmin); font-weight:900; line-height:1.1; }
+  #turn-prog { font-size:16vmin; font-weight:900; line-height:1; margin-top:4px; }
+  #turn-sub { font-size:max(14px, 3.6vmin); font-weight:700; color:var(--muted); }
+  #hero { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 150px);
+          width:min(80vw, 420px); }
+  #hero.hit .bar { animation:flash .4s; }
+  @keyframes flash { 50% { box-shadow:0 0 0 4px var(--no); } }
+  .float { position:fixed; z-index:6; transform:translateX(-50%); font-size:max(26px, 8vmin); font-weight:900;
+           white-space:nowrap; pointer-events:none; text-shadow:0 3px 10px #000; animation:rise 1.2s ease-out forwards; }
+  @keyframes rise { from { opacity:1; margin-top:0; } to { opacity:0; margin-top:-70px; } }
+  .overlay { position:fixed; inset:0; z-index:20; align-items:center; justify-content:center; padding:20px;
+             background:rgba(14,17,22,.94); overflow:auto; }
+  .overlay .card { max-width:520px; width:100%; text-align:center; }
+  .overlay h2 { font-size:26px; margin:0 0 10px; }
+  .overlay p { line-height:1.5; }
+  .overlay .icon { font-size:64px; }
+  #end-stars { font-size:56px; color:var(--crit); letter-spacing:6px; }
+  #end-lines { text-align:left; display:inline-block; line-height:1.7; margin:8px 0 18px; }
+  .overlay .big { display:block; width:100%; margin-top:10px; padding:16px; border-radius:12px; border:0; font-size:18px;
+                  font-weight:700; background:var(--accent); color:#fff; cursor:pointer; }
+  .overlay .big.secondary { background:#171c24; border:1px solid #2a3140; }
 </style>
 </head>
 <body>
@@ -106,18 +154,46 @@
 <div id="status">Chargement…</div>
 <div id="debug"></div>
 
+<!-- Combat : ennemi en haut, action en cours à gauche, mannequin à droite, ta vie en bas -->
+<div id="hud">
+  <div id="enemy"><div id="enemy-icon"></div>
+    <div class="who"><div id="enemy-name"></div><div class="bar" id="enemy-bar"><i></i><span></span></div></div></div>
+  <div id="turn"><div id="turn-kind"></div><div id="turn-ex"></div><div id="turn-prog"></div><div id="turn-sub"></div></div>
+  <div id="hero"><div class="bar" id="hero-bar"><i></i><span></span></div></div>
+</div>
+
+<div id="setup" class="overlay"><div class="card">
+  <div class="icon" id="setup-icon"></div>
+  <h2 id="setup-title"></h2>
+  <p>Ce combat se joue <b>au sol</b> (pompes et gainage).<br>
+     Pose le téléphone <b>au sol, à 2–3 m sur le côté</b>, de préférence <b>en paysage</b>.<br>
+     Mets-toi <b>de profil</b> : tout ton corps doit être visible, des mains aux pieds.</p>
+  <p style="color:var(--muted)">Pompes sur les genoux autorisées : elles rapportent autant de points.</p>
+  <button class="big" id="btn-ready">C'est prêt</button>
+</div></div>
+
+<div id="end" class="overlay"><div class="card">
+  <h2 id="end-title"></h2>
+  <div id="end-stars"></div>
+  <div id="end-lines"></div>
+  <p id="end-record" style="color:var(--crit);font-weight:700"></p>
+  <button class="big" id="btn-again">Rejouer le combat</button>
+  <button class="big secondary" id="btn-to-test">Test des mouvements</button>
+</div></div>
+
 <footer>
-  <span><span class="c-crit">★★★ <b id="n-crit">0</b></span> · <span class="c-ok">★★ <b id="n-ok">0</b></span> · <span class="c-no">✗ <b id="n-no">0</b></span></span>
+  <span id="score"><span class="c-crit">★★★ <b id="n-crit">0</b></span> · <span class="c-ok">★★ <b id="n-ok">0</b></span> · <span class="c-no">✗ <b id="n-no">0</b></span></span>
   <span class="grow"></span>
   <span id="fps">— img/s</span>
+  <button id="btn-pause">Pause</button>
   <button id="btn-debug">Mesures</button>
   <button id="btn-reset">Remettre à 0</button>
 </footer>
 
 <div id="start">
   <div class="card">
-    <h1>L'Ascension — test de détection</h1>
-    <p class="sub">Vérifions que ton téléphone te voit bien et compte tes mouvements.</p>
+    <h1>L'Ascension — prototype</h1>
+    <p class="sub">Premier combat jouable, et test de la détection mouvement par mouvement.</p>
     <ol>
       <li>Pose le téléphone <b>debout</b>, appuyé contre un objet, écran vers toi.</li>
       <li>Recule à <b>2–3 mètres</b> : tout ton corps doit être visible, des mains aux pieds.</li>
@@ -133,8 +209,13 @@
     </div>
     <p class="warn">Test technique. Échauffe-toi, reste dans une amplitude confortable et arrête-toi en cas de douleur,
       d'essoufflement inhabituel ou de vertige. Aucune image n'est envoyée : tout est analysé sur ton appareil.</p>
+    <p class="warn" style="border-color:var(--accent)"><b>Combat : le Col des Loups (≈ 5 à 8 min).</b> Un loup des neiges
+      à affronter debout (squats, fentes, jumping jacks, genoux), puis un mini-boss au sol (pompes, gainage) :
+      tu déplaceras le téléphone une fois. Chaque <b>Parfait</b> est un coup critique. Une voix annonce chaque action :
+      monte le son.</p>
     <div class="actions">
-      <button class="big" id="btn-camera" disabled>Démarrer la caméra</button>
+      <button class="big" id="btn-combat" disabled>⚔️ Lancer le combat</button>
+      <button class="big secondary" id="btn-camera" disabled>Test des mouvements</button>
       <button class="big secondary" id="btn-video" disabled>Analyser une vidéo enregistrée</button>
       <input type="file" id="file" accept="video/*">
     </div>
@@ -882,9 +963,160 @@ class Coach {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Combat « Le Col des Loups » : chaque mouvement est une action, sa qualité fait sa puissance.
+// Règles de sécurité (fiches de l'expert) : aucun bonus de vitesse ni chrono pour finir une action ;
+// volume plafonné (≤ 18 pompes, tenues de gainage de 20 s) ; repos entre chaque action ;
+// un Pas compté ne fait rien perdre, il ne fait juste pas avancer.
+// ---------------------------------------------------------------------------
+const COMBAT = {
+  heroHp: 100,
+  maxTries: 1.5, // tentatives max par action (Pas compté inclus) = objectif × 1,5 : évite l'acharnement fatigué
+  firstRestMs: 10000, restMs: 15000, floorRestMs: 12000, wonMs: 5000,
+  stars: { two: 0.4, three: 0.7 }, // part de Parfait pour ★★ / ★★★ (et tous les ennemis vaincus)
+  fights: [
+    { name: 'Loup des neiges', who: 'Le loup des neiges', icon: '🐺', hp: 110, setup: 'debout', rounds: 2,
+      intro: 'Un loup des neiges te barre le chemin !',
+      turns: [
+        { ex: 'squat', kind: 'atk', reps: 8, act: 'Frappe lourde', dmg: { critique: 6, normale: 3 } },
+        { ex: 'lunge', kind: 'def', reps: 6, act: 'Esquive', hit: 3, riposte: 2, switchAt: 3,
+          call: 'Le loup bondit ! Esquive avec 6 fentes, 3 par jambe.' },
+        { ex: 'jack', kind: 'atk', reps: 12, act: 'Sort de vitesse', dmg: { critique: 3, normale: 2 } },
+        { ex: 'knees', kind: 'atk', reps: 16, act: 'Charge', dmg: { critique: 2, normale: 1 } },
+      ] },
+    { name: 'Gardien de pierre', who: 'Le gardien de pierre', icon: '🗿', hp: 70, setup: 'sol', rounds: 1, boss: true,
+      intro: 'Le gardien de pierre se réveille !',
+      turns: [
+        { ex: 'pushup', kind: 'atk', reps: 6, act: 'Attaque spéciale', dmg: { critique: 8, normale: 5 } },
+        { ex: 'plank', kind: 'shield', holdMs: 20000, act: 'Bouclier', hit: 6,
+          call: 'Le gardien lève son poing ! Bouclier : tiens la planche 20 secondes.' },
+        { ex: 'pushup', kind: 'atk', reps: 6, act: 'Attaque spéciale', dmg: { critique: 8, normale: 5 } },
+        { ex: 'plank', kind: 'shield', holdMs: 20000, act: 'Bouclier', hit: 6,
+          call: 'Il frappe encore ! Bouclier : 20 secondes de planche.' },
+        { ex: 'pushup', kind: 'atk', reps: 6, act: 'Attaque spéciale', dmg: { critique: 8, normale: 5 } },
+      ] },
+  ],
+};
+const EX_NAMES = { squat: 'Squats', jack: 'Jumping jacks', knees: 'Montées de genoux',
+                   pushup: 'Pompes', plank: 'Gainage', lunge: 'Fentes' };
+const KIND_LABEL = { atk: '⚔️ ATTAQUE', def: '💨 ESQUIVE', shield: '🛡️ BOUCLIER' };
+const turnGoal = (tu) => tu.kind === 'shield' ? `${tu.holdMs / 1000} secondes de planche`
+  : `${tu.reps} ${EX_NAMES[tu.ex].toLowerCase()}`;
+
+// Déroulé : repos (annonce de l'action suivante) → action (compteur actif) → repos … → victoire → combat suivant.
+// Ne dépend ni de la caméra ni de l'écran : « ui » fournit l'affichage, la voix et le compteur.
+class Combat {
+  constructor(ui) { this.ui = ui; this.state = 'idle'; }
+  get fight() { return COMBAT.fights[this.fi]; }
+  get turn() { return this.fight.turns[this.ti]; }
+
+  start(now) {
+    this.heroHp = COMBAT.heroHp; this.fi = 0; this.results = []; this.paused = null;
+    this.tally = { critique: 0, normale: 0, non: 0 }; this.perEx = {};
+    this.beginFight(now);
+  }
+  beginFight(now) {
+    const f = this.fight; this.enemyHp = f.hp; this.ti = 0; this.round = 0;
+    this.ui.enemy(f);
+    if (f.setup === 'sol') {
+      this.state = 'setup'; this.ui.setup(f, true);
+      this.ui.say(`${f.intro} Pose le téléphone au sol, sur le côté, puis appuie sur C'est prêt.`);
+    } else this.rest(now, this.fi === 0 ? COMBAT.firstRestMs : COMBAT.restMs, f.intro);
+  }
+  confirmSetup(now) {
+    if (this.state !== 'setup') return;
+    this.ui.setup(null, false); this.rest(now, COMBAT.floorRestMs, 'Mets-toi en place, de profil.');
+  }
+  rest(now, ms, lead = 'Récupère.') {
+    this.state = 'rest'; this.until = now + ms; this.lead = lead; this.lastSec = null;
+    this.ui.prepare(this.turn.ex); // le mannequin montre déjà le prochain mouvement
+    this.ui.say(`${lead} Prochaine action : ${this.turn.act}, ${turnGoal(this.turn)}.`);
+  }
+  beginTurn(now) {
+    this.state = 'active'; this.done = 0; this.tries = 0; this.holdOffset = 0;
+    this.ui.startCounter(this.turn.ex);
+    this.ui.say(this.turn.call ?? `${this.turn.act} ! ${turnGoal(this.turn)}.`);
+  }
+  tick(now) {
+    if (this.state === 'rest') {
+      const s = Math.ceil((this.until - now) / 1000);
+      if (s !== this.lastSec) { this.lastSec = s; if (s >= 1 && s <= 3) this.ui.tickSound(); }
+      if (now >= this.until) this.beginTurn(now);
+    } else if (this.state === 'active' && this.turn.kind === 'shield') {
+      this.done = this.holdOffset + this.ui.holdMs();
+      if (this.done >= this.turn.holdMs) { this.ui.blocked('Bouclier tenu !'); this.endTurn(now); }
+    } else if (this.state === 'won' && now >= this.until) {
+      this.fi++;
+      if (this.fi >= COMBAT.fights.length) this.finish(); else this.beginFight(now);
+    }
+  }
+  onRep(ev, now) {
+    if (this.state !== 'active') return;
+    const tu = this.turn, q = ev.quality;
+    this.tally[q]++; (this.perEx[tu.ex] ??= { critique: 0, normale: 0, non: 0 })[q]++;
+    if (tu.kind === 'shield') { // bloc de 5 s de planche : Parfait = tout bloqué
+      const d = q === 'critique' ? 0 : q === 'normale' ? tu.hit / 2 : tu.hit;
+      if (d) this.hurtHero(d, now); else this.ui.blocked('Bloqué !');
+      return;
+    }
+    this.tries++;
+    if (q === 'non') { // pas compté : ne fait rien perdre, mais trop d'essais ratés terminent l'action
+      if (this.tries >= tu.reps * COMBAT.maxTries) { this.ui.say('On passe à la suite, concentre-toi sur la qualité.'); this.endTurn(now); }
+      return;
+    }
+    this.done++;
+    if (tu.kind === 'atk') this.hurtEnemy(tu.dmg[q], q === 'critique', now);
+    else if (q === 'critique') { this.ui.blocked('Esquive parfaite !'); this.hurtEnemy(tu.riposte, true, now); }
+    else this.hurtHero(tu.hit, now); // esquive partielle
+    if (this.state !== 'active') return; // ennemi vaincu
+    if (tu.switchAt && this.done === tu.switchAt) this.ui.say('Change de jambe !');
+    if (this.done >= tu.reps) this.endTurn(now);
+  }
+  hurtEnemy(d, crit, now) {
+    this.enemyHp = Math.max(0, this.enemyHp - d); this.ui.hitEnemy(d, crit);
+    if (this.enemyHp === 0) this.fightOver(now, true);
+  }
+  hurtHero(d, now) {
+    this.heroHp = Math.max(0, this.heroHp - d); this.ui.hitHero(d);
+    if (this.heroHp === 0) this.finish(true);
+  }
+  endTurn(now) {
+    this.ti++;
+    if (this.ti >= this.fight.turns.length) {
+      this.ti = 0; this.round++;
+      if (this.round >= this.fight.rounds) return this.fightOver(now, false); // volume plafonné : l'ennemi se retire
+    }
+    this.rest(now, COMBAT.restMs);
+  }
+  fightOver(now, defeated) {
+    const f = this.fight; this.results.push({ name: f.name, defeated });
+    this.state = 'won'; this.until = now + COMBAT.wonMs;
+    this.wonMsg = defeated ? `${f.who} est vaincu !` : `${f.who} s'enfuit, blessé !`;
+    this.ui.fightEnd(defeated); this.ui.say(this.wonMsg + (defeated ? ' Victoire !' : ''));
+  }
+  finish(ko = false) {
+    this.state = 'end';
+    const total = this.tally.critique + this.tally.normale + this.tally.non;
+    const share = total ? this.tally.critique / total : 0;
+    const allWon = !ko && this.results.length === COMBAT.fights.length && this.results.every(r => r.defeated);
+    this.stars = ko ? 0 : allWon && share >= COMBAT.stars.three ? 3 : allWon && share >= COMBAT.stars.two ? 2 : 1;
+    this.share = share; this.ko = ko;
+    this.ui.end(this);
+  }
+  pause(now) {
+    if (this.state !== 'rest' && this.state !== 'active') return;
+    this.paused = { state: this.state, left: this.until - now }; this.state = 'paused';
+  }
+  resume(now) {
+    const p = this.paused; if (!p) return; this.paused = null;
+    if (p.state === 'rest') { this.state = 'rest'; this.until = now + Math.max(p.left, 3000); }
+    else { this.state = 'active'; this.holdOffset = this.done; this.ui.startCounter(this.turn.ex); } // les reps faites restent acquises
+  }
+}
+
 // Exposé pour les tests automatiques (séquences de repères simulées)
 window.__ascension = { CONFIG, SquatCounter, JackCounter, KneeCounter, PushupCounter, PlankCounter, LungeCounter,
-                       ViewDetector, Coach, ANIMS, BONE, interpPose, solvePose };
+                       ViewDetector, Coach, ANIMS, BONE, interpPose, solvePose, COMBAT, Combat };
 
 // ---------------------------------------------------------------------------
 // Interface
@@ -895,6 +1127,7 @@ const coach = new Coach($('coach-canvas'), $('coach-caption'), $('coach'));
 let landmarker = null, delegate = '', current = 'squat', counter = new SquatCounter(), viewDetector = new ViewDetector();
 let requiredNow = [];
 const stats = Object.fromEntries(Object.keys(COUNTERS).map(k => [k, { critique:0, normale:0, non:0 }]));
+let mode = 'test'; // 'test' (onglets, un mouvement à la fois) ou 'combat'
 let audio = null, lastVideoTime = -1, frames = 0, fpsT = performance.now(), lastTimeout = null, running = false;
 
 function setStatus(msg, alert = false) {
@@ -917,7 +1150,7 @@ function selectExercise(ex) {
 
 function beep(quality) {
   if (!audio) return;
-  const tones = quality === 'critique' ? [880, 1320] : quality === 'normale' ? [660] : [220];
+  const tones = quality === 'critique' ? [880, 1320] : quality === 'normale' ? [660] : quality === 'tick' ? [520] : [220];
   tones.forEach((f, i) => {
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.09;
     o.frequency.value = f; o.type = quality === 'non' ? 'square' : 'sine';
@@ -934,6 +1167,88 @@ function registerRep(ev, now) {
   el.innerHTML = `${label}<span class="stars">${stars}</span>` + (ev.tips.length ? `<small>${ev.tips[0].text}</small>` : '');
   if (ev.tips.length) coach.showTip(ev.tips[0], now);
   clearTimeout(lastTimeout); lastTimeout = setTimeout(() => { el.style.opacity = 0.35; }, 2500);
+  if (mode === 'combat') combat.onRep(ev, now);
+}
+
+// ---- Combat : affichage, voix, effets ----
+function say(text) { // voix de synthèse du navigateur (gratuite, sur l'appareil) : le joueur est loin de l'écran
+  if (!('speechSynthesis' in window) || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'fr-FR'; u.rate = 1.05;
+  speechSynthesis.speak(u);
+}
+function floatText(text, cls, where) {
+  const r = $(where).getBoundingClientRect(), el = document.createElement('div');
+  el.className = 'float ' + cls; el.textContent = text;
+  el.style.left = (r.left + r.width / 2) + 'px'; el.style.top = (where === 'enemy' ? r.top + r.height / 2 - 10 : r.top - 70) + 'px';
+  document.body.appendChild(el); setTimeout(() => el.remove(), 1300);
+}
+function pulse(id, cls) { const el = $(id); el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+const combatUI = {
+  enemy(f) { $('enemy-icon').textContent = f.icon; $('enemy-name').textContent = f.name + (f.boss ? ' · mini-boss' : '');
+             $('enemy').classList.remove('dead'); },
+  prepare(ex) { coach.setExercise(ex); },
+  startCounter(ex) { selectExercise(ex); },
+  holdMs() { return counter.holdMs || 0; },
+  say, tickSound() { beep('tick'); },
+  hitEnemy(d, crit) { floatText(crit ? `-${d} CRITIQUE !` : `-${d}`, crit ? 'c-crit' : 'c-ok', 'enemy'); pulse('enemy', 'hit'); },
+  hitHero(d) { floatText(`-${d} ❤`, 'c-no', 'hero'); pulse('hero', 'hit'); },
+  blocked(text) { floatText(text, 'c-ok', 'hero'); },
+  setup(f, on) {
+    $('setup').style.display = on ? 'flex' : 'none';
+    if (f) { $('setup-icon').textContent = f.icon; $('setup-title').textContent = `Mini-boss : ${f.name}`; }
+  },
+  fightEnd(defeated) { if (defeated) $('enemy').classList.add('dead'); },
+  end(c) {
+    const t = c.tally, best = JSON.parse(localStorage.getItem('ascension.best') || 'null'); // reste sur l'appareil
+    const record = !best || c.stars > best.stars || (c.stars === best.stars && t.critique > best.parfaits);
+    if (record) localStorage.setItem('ascension.best', JSON.stringify({ stars: c.stars, parfaits: t.critique }));
+    $('end-title').textContent = c.ko ? 'K.O. : repose-toi et retente plus tard'
+      : c.stars === 3 ? 'Victoire éclatante !' : c.results.every(r => r.defeated) ? 'Victoire !' : 'Combat terminé';
+    $('end-stars').textContent = '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars);
+    const lines = c.results.map(r => `${r.defeated ? '✅' : '🏃'} ${r.name} ${r.defeated ? 'vaincu' : 's\'est enfui'}`);
+    lines.push(`<span class="c-crit">★★★ Parfaits : ${t.critique}</span> · <span class="c-ok">★★ Bien : ${t.normale}</span> · <span class="c-no">✗ ${t.non}</span>`);
+    lines.push(`Part de Parfaits : <b>${Math.round(c.share * 100)} %</b> (★★★ dès ${COMBAT.stars.three * 100} %)`);
+    for (const [ex, s] of Object.entries(c.perEx)) lines.push(`${EX_NAMES[ex]} : ${s.critique} ★★★ · ${s.normale} ★★ · ${s.non} ✗`);
+    lines.push(`Vie restante : ${c.heroHp} / ${COMBAT.heroHp}`);
+    $('end-lines').innerHTML = lines.join('<br>');
+    $('end-record').textContent = record ? 'Nouveau record personnel !'
+      : `Ton record : ${'★'.repeat(best.stars)} avec ${best.parfaits} Parfaits`;
+    $('end').style.display = 'flex';
+    say($('end-title').textContent + ` ${c.stars} étoile${c.stars > 1 ? 's' : ''}.`);
+  },
+};
+const combat = new Combat(combatUI);
+
+function setText(id, text) { const el = $(id); if (el.textContent !== text) el.textContent = text; }
+function renderCombat(now) {
+  const c = combat; if (!c.fight) return;
+  const f = c.fight, tu = c.turn;
+  $('enemy-bar').firstChild.style.width = (100 * c.enemyHp / f.hp) + '%';
+  $('enemy-bar').lastChild.textContent = `${c.enemyHp} / ${f.hp}`;
+  $('hero-bar').firstChild.style.width = (100 * c.heroHp / COMBAT.heroHp) + '%';
+  $('hero-bar').lastChild.textContent = `Toi ❤ ${c.heroHp} / ${COMBAT.heroHp}`;
+  const st = c.state === 'paused' ? c.paused.state : c.state;
+  let kind = '', ex = '', prog = '', sub = '';
+  if (st === 'active') {
+    kind = `${KIND_LABEL[tu.kind]} · ${tu.act}`; ex = EX_NAMES[tu.ex];
+    prog = tu.kind === 'shield' ? `${Math.floor(c.done / 1000)} / ${tu.holdMs / 1000} s` : `${c.done} / ${tu.reps}`;
+    sub = tu.kind === 'atk' ? `Parfait = critique (${tu.dmg.critique} dégâts)`
+        : tu.kind === 'def' ? 'Parfait = esquive + riposte' : 'Parfait = tout est bloqué';
+  } else if (st === 'rest') {
+    kind = '😮‍💨 RÉCUPÈRE'; ex = `Prochain : ${EX_NAMES[tu.ex]}`;
+    prog = String(Math.max(0, Math.ceil((c.until - now) / 1000)));
+    sub = `${KIND_LABEL[tu.kind]} · ${tu.act} · ${turnGoal(tu)}`;
+  } else if (st === 'won') { kind = c.results.at(-1)?.defeated ? '🏆 VICTOIRE' : '🏃 FUITE'; ex = c.wonMsg; }
+  if (c.state === 'paused') kind = '⏸ PAUSE';
+  setText('turn-kind', kind); setText('turn-ex', ex); setText('turn-prog', prog); setText('turn-sub', sub);
+}
+function combatFrame(now) { combat.tick(now); renderCombat(now); }
+function combatStatus(now) {
+  const c = combat;
+  return c.state === 'rest' ? `${c.lead} Prochaine action dans ${Math.max(0, Math.ceil((c.until - now) / 1000))} s`
+    : c.state === 'setup' ? 'Pose le téléphone au sol, sur le côté, puis appuie sur « C\'est prêt »'
+    : c.state === 'won' ? c.wonMsg : c.state === 'paused' ? 'En pause : appuie sur Reprendre' : '';
 }
 
 function draw(lm) {
@@ -954,6 +1269,7 @@ function draw(lm) {
 }
 
 function handle(lm, t) {
+  if (mode === 'combat' && combat.state !== 'active') { draw(lm); setStatus(combatStatus(t)); return; } // repos, pause…
   if (!lm) { draw(null); setStatus('Je ne te vois pas : place-toi face au téléphone, corps entier visible'); return; }
   // MediaPipe donne x en fraction de la largeur et y en fraction de la hauteur :
   // on met x à l'échelle pour comparer largeurs et hauteurs dans la même unité.
@@ -988,12 +1304,26 @@ function loop() {
     if (t - fpsT > 1000) { $('fps').textContent = Math.round(frames * 1000 / (t - fpsT)) + ' img/s'; frames = 0; fpsT = t; }
   }
   coach.draw(t);
+  if (mode === 'combat') combatFrame(t);
   if (video.ended) setStatus('Fin de la vidéo. Recharge la page pour en analyser une autre.');
   requestAnimationFrame(loop);
 }
 
+function unlockSound() { // à appeler pendant le clic : sinon Android bloque le son et la voix
+  audio ??= new (window.AudioContext || window.webkitAudioContext)();
+  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+}
+function startCombat(now) {
+  mode = 'combat'; document.body.classList.add('combat'); $('end').style.display = 'none';
+  $('btn-pause').textContent = 'Pause'; combat.start(now);
+}
+function startTest() {
+  mode = 'test'; document.body.classList.remove('combat'); $('end').style.display = 'none';
+  combatUI.setup(null, false); if ('speechSynthesis' in window) speechSynthesis.cancel(); selectExercise('squat');
+}
+
 async function begin(mirror) {
-  audio = new (window.AudioContext || window.webkitAudioContext)();
+  audio ??= new (window.AudioContext || window.webkitAudioContext)();
   $('stage').classList.toggle('mirror', mirror);
   $('start').style.display = 'none';
   await new Promise(r => video.readyState >= 1 ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
@@ -1003,17 +1333,31 @@ async function begin(mirror) {
   running = true; loop();
 }
 
-$('btn-camera').onclick = async () => {
+async function launchCamera(wantCombat) {
+  unlockSound();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
     video.srcObject = stream;
-    await begin(true);
   } catch (e) {
     $('model-state').innerHTML = '<b style="color:#ff5c5c">Caméra inaccessible.</b> Autorise la caméra pour cette page. '
       + 'Sur téléphone, la page doit être ouverte via une adresse <b>https://</b>. (' + e.name + ')';
+    return;
   }
+  if (wantCombat) startCombat(performance.now());
+  await begin(true);
+}
+$('btn-camera').onclick = () => launchCamera(false);
+$('btn-combat').onclick = () => launchCamera(true);
+$('btn-ready').onclick = () => { unlockSound(); combat.confirmSetup(performance.now()); };
+$('btn-pause').onclick = () => {
+  const now = performance.now();
+  if (combat.state === 'paused') { combat.resume(now); $('btn-pause').textContent = 'Pause'; }
+  else if (combat.state === 'rest' || combat.state === 'active') { combat.pause(now); $('btn-pause').textContent = 'Reprendre'; say('Pause.'); }
 };
+$('btn-again').onclick = () => { unlockSound(); startCombat(performance.now()); };
+$('btn-to-test').onclick = startTest;
+Object.assign(window.__ascension, { combat, startCombat, combatFrame, registerRep, handle });
 $('btn-video').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0]; if (!f) return;
@@ -1037,7 +1381,7 @@ try {
   try { landmarker = await PoseLandmarker.createFromOptions(fileset, options('GPU')); delegate = 'GPU'; }
   catch { landmarker = await PoseLandmarker.createFromOptions(fileset, options('CPU')); delegate = 'processeur'; }
   $('model-state').textContent = `Modèle prêt (${delegate}).`;
-  $('btn-camera').disabled = false; $('btn-video').disabled = false;
+  $('btn-camera').disabled = false; $('btn-video').disabled = false; $('btn-combat').disabled = false;
   window.__ascension.ready = delegate;
 } catch (e) {
   $('model-state').innerHTML = '<b style="color:#ff5c5c">Impossible de charger le modèle.</b> Vérifie ta connexion internet. (' + e.message + ')';

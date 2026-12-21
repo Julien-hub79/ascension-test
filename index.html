@@ -1055,8 +1055,11 @@ const COMBAT = {
       intro: 'Un loup des neiges te barre le chemin !',
       turns: [
         { ex: 'squat', kind: 'atk', reps: 8, goal: 'pour frapper le loup', dmg: { critique: 6, normale: 3 } },
-        { ex: 'lunge', kind: 'def', reps: 6, goal: 'pour esquiver ses crocs', hit: 3, riposte: 2, switchAt: 3,
-          extra: '3 par jambe.' },
+        // Fentes : une série par jambe avec récupération entre les deux (fiche fentes.md : 6 à 10 par jambe)
+        { ex: 'lunge', kind: 'def', reps: 6, goal: 'pour esquiver ses crocs', hit: 2, riposte: 2,
+          extra: 'Jambe droite devant.' },
+        { ex: 'lunge', kind: 'def', reps: 6, goal: 'pour esquiver ses crocs', hit: 2, riposte: 2,
+          extra: 'Jambe gauche devant.' },
         { ex: 'jack', kind: 'atk', reps: 12, goal: 'pour frapper le loup', dmg: { critique: 4, normale: 2 } },
         { ex: 'knees', kind: 'atk', reps: 16, goal: 'pour frapper le loup', dmg: { critique: 2, normale: 1 } },
       ] },
@@ -1087,7 +1090,7 @@ function turnCall(tu) {
   return `${turnCount(tu)} ${tu.goal}. ${tu.extra ? tu.extra + ' ' : ''}${perfect}`;
 }
 // Signal de départ, court : « Go ! 8 squats ! »
-const goCall = (tu) => tu.kind === 'shield' ? `Go ! Tiens la planche ${tu.holdMs / 1000} secondes !` : `Go ! ${turnCount(tu)} !`;
+const goCall = (tu) => tu.kind === 'shield' ? `Go ! Tiens la planche ${tu.holdMs / 1000} secondes !` : `Go ! ${turnCount(tu)} !${tu.ex === 'lunge' && tu.extra ? ' ' + tu.extra : ''}`;
 // Rappel court à l'écran, au-dessus du compteur
 const PERFECT_HINT = { atk: '★ Parfait = coup double', def: '⚠️ Il attaque ! Parfait = esquivé',
                        shield: '⚠️ Il frappe ! Bien droit = bloqué' };
